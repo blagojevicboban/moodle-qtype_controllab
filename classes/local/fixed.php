@@ -136,6 +136,21 @@ class fixed {
     }
 
     /**
+     * Exact ratio num / den as Q16, truncated toward zero, saturated.
+     *
+     * @param int $num integer numerator
+     * @param int $den non-zero integer denominator
+     * @return int
+     * @throws \RangeException when $den is zero
+     */
+    public static function ratio(int $num, int $den): int {
+        if ($den === 0) {
+            throw new \RangeException('division by zero');
+        }
+        return self::sat(intdiv($num * self::ONE, $den));
+    }
+
+    /**
      * Limit a value to [lo, hi].
      *
      * @param int $value

@@ -64,6 +64,7 @@ export async function init(config) {
     const workspace = new Workspace(container, {
         program,
         showPresets: false,
+        showAnalyzer: Boolean(config.monitor),
         mode: config.readOnly ? 'readonly' : undefined,
     });
     if (!config.readOnly) {

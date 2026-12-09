@@ -33,8 +33,16 @@ namespace qtype_controllab\local;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class verifier {
-    /** Supported check types in phase A. */
-    public const CHECK_TYPES = ['topology', 'classify'];
+    /** Supported check types through phase B. */
+    public const CHECK_TYPES = ['topology', 'classify', 'step_response', 'stable', 'tune'];
+
+    /** Decimal-string (Q16) thresholds supported by step_response and tune checks. */
+    private const STEP_Q_KEYS = [
+        'maxOvershootPct', 'maxSteadyStateError', 'maxIae', 'minFinalY', 'maxFinalY', 'maxControl',
+    ];
+
+    /** Integer-ms thresholds supported by step_response and tune checks. */
+    private const STEP_MS_KEYS = ['maxRiseTimeMs', 'maxSettling2Ms', 'maxSettling5Ms'];
 
     /**
      * Validate the checks of a question.
@@ -80,7 +88,61 @@ class verifier {
         if ($check['type'] === 'classify') {
             return self::validate_classify($check, $prefix);
         }
-        return self::validate_topology($check, $prefix);
+        if ($check['type'] === 'topology') {
+            return self::validate_topology($check, $prefix);
+        }
+        if ($check['type'] === 'stable') {
+            return self::validate_stable($check, $prefix);
+        }
+        return self::validate_step_response($check, $prefix);
+    }
+
+    /**
+     * Validate a stable check.
+     *
+     * @param array $check check definition
+     * @param string $prefix error prefix
+     * @return string|null
+     */
+    private static function validate_stable(array $check, string $prefix): ?string {
+        foreach (['maxAbs', 'maxTailBand'] as $key) {
+            if (array_key_exists($key, $check)) {
+                $val = fixed::parse($check[$key]);
+                if ($val === null || $val < 0) {
+                    return $prefix . ' ' . $key;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Validate a step_response or tune check.
+     *
+     * @param array $check check definition
+     * @param string $prefix error prefix
+     * @return string|null
+     */
+    private static function validate_step_response(array $check, string $prefix): ?string {
+        $criteria = 0;
+        foreach (self::STEP_Q_KEYS as $key) {
+            if (array_key_exists($key, $check)) {
+                $val = fixed::parse($check[$key]);
+                if ($val === null || ($key !== 'minFinalY' && $key !== 'maxFinalY' && $val < 0)) {
+                    return $prefix . ' ' . $key;
+                }
+                $criteria++;
+            }
+        }
+        foreach (self::STEP_MS_KEYS as $key) {
+            if (array_key_exists($key, $check)) {
+                if (!is_int($check[$key]) || $check[$key] < 0) {
+                    return $prefix . ' ' . $key;
+                }
+                $criteria++;
+            }
+        }
+        return $criteria > 0 ? null : $prefix . ' empty';
     }
 
     /**
@@ -235,13 +297,28 @@ class verifier {
         }
         $totalweight = 0.0;
         $earned = 0.0;
+        $metrics = null;
         foreach ($checks as $check) {
             $weight = (float) ($check['weight'] ?? 1.0);
-            $passed = $check['type'] === 'classify'
-                ? self::eval_classify($program, $check)
-                : self::eval_topology($program, $template, $check);
+            $type = $check['type'];
+            if ($type === 'classify') {
+                $passed = self::eval_classify($program, $check);
+            } else if ($type === 'topology') {
+                $passed = self::eval_topology($program, $template, $check);
+            } else {
+                if ($metrics === null) {
+                    $metrics = simulator::run($program)['metrics'];
+                }
+                if ($type === 'stable') {
+                    $passed = self::eval_stable($metrics, $check);
+                } else if ($type === 'step_response') {
+                    $passed = self::eval_step_response($metrics, $check);
+                } else {
+                    $passed = self::locked_intact($program, $template) && self::eval_step_response($metrics, $check);
+                }
+            }
             $report['results'][] = [
-                'type' => $check['type'],
+                'type' => $type,
                 'label' => $check['label'] ?? '',
                 'passed' => $passed,
                 'weight' => $weight,
@@ -253,6 +330,61 @@ class verifier {
         }
         $report['fraction'] = $totalweight > 0.0 ? $earned / $totalweight : 0.0;
         return $report;
+    }
+
+    /**
+     * Evaluate a stable check against simulated metrics.
+     *
+     * @param array $metrics result of simulator::run()['metrics']
+     * @param array $check check definition
+     * @return bool
+     */
+    private static function eval_stable(array $metrics, array $check): bool {
+        if ($metrics['saturated']) {
+            return false;
+        }
+        $maxabs = fixed::parse($check['maxAbs'] ?? '10000');
+        $maxtail = fixed::parse($check['maxTailBand'] ?? '2');
+        return $metrics['maxAbsY'] <= $maxabs && $metrics['tailBand'] <= $maxtail;
+    }
+
+    /**
+     * Evaluate step_response thresholds against simulated metrics.
+     *
+     * @param array $metrics result of simulator::run()['metrics']
+     * @param array $check check definition
+     * @return bool
+     */
+    private static function eval_step_response(array $metrics, array $check): bool {
+        if ($metrics['saturated']) {
+            return false;
+        }
+        $maxchecks = [
+            'maxOvershootPct' => $metrics['overshootPct'],
+            'maxSteadyStateError' => $metrics['steadyStateError'],
+            'maxIae' => $metrics['iae'],
+            'maxFinalY' => $metrics['finalY'],
+            'maxControl' => $metrics['maxAbsU'],
+        ];
+        foreach ($maxchecks as $key => $actual) {
+            if (array_key_exists($key, $check) && $actual > fixed::parse($check[$key])) {
+                return false;
+            }
+        }
+        if (array_key_exists('minFinalY', $check) && $metrics['finalY'] < fixed::parse($check['minFinalY'])) {
+            return false;
+        }
+        $mschecks = [
+            'maxRiseTimeMs' => $metrics['riseTimeMs'],
+            'maxSettling2Ms' => $metrics['settling2Ms'],
+            'maxSettling5Ms' => $metrics['settling5Ms'],
+        ];
+        foreach ($mschecks as $key => $actual) {
+            if (array_key_exists($key, $check) && ($actual === null || $actual > $check[$key])) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

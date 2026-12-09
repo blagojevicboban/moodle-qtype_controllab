@@ -17,15 +17,17 @@
 namespace qtype_controllab;
 
 use qtype_controllab\local\program;
+use qtype_controllab\local\simulator;
 use qtype_controllab\local\verifier;
 
 /**
- * Unit tests for the model validation, topology analysis and verifier of qtype_controllab.
+ * Unit tests for the model validation, topology analysis, simulator and verifier of qtype_controllab.
  *
  * @package    qtype_controllab
  * @copyright  2026 Boban Blagojević
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers     \qtype_controllab\local\program
+ * @covers     \qtype_controllab\local\simulator
  * @covers     \qtype_controllab\local\verifier
  */
 final class verifier_test extends \advanced_testcase {
@@ -139,7 +141,13 @@ final class verifier_test extends \advanced_testcase {
             ['type' => 'classify', 'expected' => ['loop' => 'closed', 'domain' => 'analog']],
         ]));
         $this->assertNotNull(verifier::validate_checks('x'));
+        $this->assertNotNull(verifier::validate_checks([['type' => 'unknown_type']]));
         $this->assertNotNull(verifier::validate_checks([['type' => 'step_response']]));
+        $this->assertNull(verifier::validate_checks([
+            ['type' => 'step_response', 'maxOvershootPct' => '15', 'maxSteadyStateError' => '2'],
+            ['type' => 'stable', 'maxTailBand' => '1'],
+            ['type' => 'tune', 'maxSettling2Ms' => 25000],
+        ]));
         $this->assertNotNull(verifier::validate_checks([['type' => 'topology']]));
         $this->assertNotNull(verifier::validate_checks([['type' => 'classify', 'expected' => []]]));
         $this->assertNotNull(verifier::validate_checks([['type' => 'classify', 'expected' => ['loop' => 'maybe']]]));
@@ -212,5 +220,56 @@ final class verifier_test extends \advanced_testcase {
         $this->assertSame('error_program', $report['error']['key']);
         $report = verifier::grade([], [], str_repeat('x', program::MAX_BYTES + 1));
         $this->assertSame('error_answer_size', $report['error']['key']);
+    }
+
+    /**
+     * The PHP simulation engine is bit-identical to JavaScript across all golden simulation cases.
+     */
+    public function test_sim_cases_match_javascript(): void {
+        $cases = json_decode(file_get_contents(__DIR__ . '/fixtures/sim-cases.json'), true);
+        $this->assertGreaterThanOrEqual(5, count($cases));
+        foreach ($cases as $case) {
+            $res = simulator::run($case['model']);
+            foreach ($case['picks'] as $pick) {
+                $this->assertSame($pick['sample'], $res['samples'][$pick['idx']], $case['name'] . ' #' . $pick['idx']);
+            }
+            $this->assertSame($case['metrics'], $res['metrics'], $case['name'] . ' metrics');
+        }
+    }
+
+    /**
+     * Grading step_response, stable and tune checks on a PID loop.
+     */
+    public function test_grade_step_response_stable_and_tune(): void {
+        $pid = [
+            'schema' => 'controllab-v1',
+            'meta' => ['dtMs' => 20, 'durationMs' => 20000],
+            'plant' => ['type' => 'first_order', 'gain' => '1', 'tauMs' => 2000],
+            'blocks' => [
+                ['id' => 'sp', 'type' => 'step', 'from' => '0', 'to' => '50', 'atMs' => 500],
+                ['id' => 'sum', 'type' => 'sum', 'signs' => '+-'],
+                [
+                    'id' => 'reg', 'type' => 'pid', 'kp' => '2', 'ti' => '2', 'td' => '0',
+                    'limits' => ['0', '100'], 'antiWindup' => true,
+                ],
+                ['id' => 'pv', 'type' => 'sensor', 'kind' => 'linear'],
+            ],
+            'links' => [['sp', 'sum.1'], ['pv', 'sum.2'], ['sum', 'reg'], ['reg', 'plant'], ['plant', 'pv']],
+            'constraints' => ['locked' => ['sp', 'plant']],
+        ];
+        $checks = [
+            ['type' => 'stable', 'maxTailBand' => '1'],
+            ['type' => 'step_response', 'maxSteadyStateError' => '1', 'maxOvershootPct' => '25'],
+            ['type' => 'tune', 'maxSteadyStateError' => '1', 'maxControl' => '100'],
+        ];
+        $r = verifier::grade($pid, $checks, json_encode($pid));
+        $this->assertNull($r['error']);
+        $this->assertSame(1.0, $r['fraction']);
+
+        // Tampering with locked plant fails tune check while stable & step_response still evaluate.
+        $tampered = $pid;
+        $tampered['plant']['gain'] = '2';
+        $r2 = verifier::grade($pid, $checks, json_encode($tampered));
+        $this->assertFalse($r2['results'][2]['passed']);
     }
 }

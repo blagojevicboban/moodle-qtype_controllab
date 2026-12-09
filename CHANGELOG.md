@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0 - 2026-12-09 (alpha, phase B)
+- Server-side Q16 simulation engine (`classes/local/simulator.php`), bit-identical to JavaScript across all golden
+  simulation cases (`tests/fixtures/sim-cases.json`).
+- New grading checks: `step_response` (overshoot, rise time, 2%/5% settling time, steady-state error, IAE, final value and
+  control limits), `stable` (bounded response and tail oscillation band), and `tune` (locked blocks + response targets).
+- `attempt.js` honours the question's `showmonitor` option for displaying the oscilloscope during attempts.
+
 ## 0.2.0 - 2026-12-09 (alpha, phase A)
 - Server-side `topology` check (closed loop, negative feedback, connected source, required block types, required links with
   exact IDs or `@type` equivalence, and locked-block integrity) and `classify` check (`loop`, `domain`, `signal`) with

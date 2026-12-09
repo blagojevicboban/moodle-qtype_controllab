@@ -1,0 +1,495 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+/**
+ * Deterministic Q16 time-domain simulation engine for ControlLab (server-side PHP twin of filter_controllab/engine/sim).
+ *
+ * Every arithmetic operation goes through fixed.php so JavaScript and PHP produce bit-identical traces and metrics.
+ *
+ * @package    qtype_controllab
+ * @copyright  2026 Boban Blagojević
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+namespace qtype_controllab\local;
+
+/**
+ * Runs a controllab-v1 simulation and computes step-response metrics in Q16.
+ *
+ * @package    qtype_controllab
+ * @copyright  2026 Boban Blagojević
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+class simulator {
+    /**
+     * Run a deterministic Q16 simulation of a valid controllab-v1 model.
+     *
+     * @param array $model valid decoded controllab-v1 model
+     * @return array ['samples' => [...], 'metrics' => [...]]
+     */
+    public static function run(array $model): array {
+        $dtms = $model['meta']['dtMs'];
+        $steps = intdiv($model['meta']['durationMs'], $dtms);
+        $dtsecq = fixed::ratio($dtms, 1000);
+        $order = self::topo_order($model);
+        $compiled = [];
+        foreach ($model['blocks'] as $block) {
+            $compiled[$block['id']] = self::compile_block($block, $dtsecq);
+        }
+        $inputs = [];
+        foreach ($model['links'] as $link) {
+            $fromid = program::endpoint($link[0])[0];
+            $toep = program::endpoint($link[1]);
+            $inputs[$toep[0] . '.' . max($toep[1], 1)] = $fromid;
+        }
+        $plant = self::compile_plant($model['plant'], $dtms, $dtsecq);
+        $plantinsrc = $inputs[program::PLANT_ID . '.1'] ?? null;
+        $spid = null;
+        foreach ($model['blocks'] as $block) {
+            if (!empty(program::BLOCKS[$block['type']]['source'])) {
+                $spid = $block['id'];
+                break;
+            }
+        }
+
+        $samples = [];
+        $vals = [];
+        for ($k = 0; $k <= $steps; $k++) {
+            $tms = $k * $dtms;
+            $y = $plant['type'] === 'second_order' ? $plant['x2'] : $plant['x1'];
+            $vals[program::PLANT_ID] = $y;
+            foreach ($order as $id) {
+                $vals[$id] = self::eval_block($compiled[$id], $tms, $k, $dtsecq, $vals, $inputs);
+            }
+            $u = $plantinsrc !== null ? $vals[$plantinsrc] : 0;
+            $sp = $spid !== null ? $vals[$spid] : 0;
+            $samples[] = ['tMs' => $tms, 'sp' => $sp, 'y' => $y, 'u' => $u];
+            if ($k < $steps) {
+                self::step_plant($plant, $u);
+            }
+        }
+        return ['samples' => $samples, 'metrics' => self::compute_metrics($model, $samples, $dtsecq)];
+    }
+
+    /**
+     * Deterministic topological order of model blocks (breaking loops at PLANT_ID; ties follow model.blocks order).
+     *
+     * @param array $model valid model
+     * @return string[]
+     */
+    private static function topo_order(array $model): array {
+        $ids = [];
+        $indeg = [];
+        $next = [];
+        foreach ($model['blocks'] as $block) {
+            $id = $block['id'];
+            $ids[] = $id;
+            $indeg[$id] = 0;
+            $next[$id] = [];
+        }
+        foreach ($model['links'] as $link) {
+            $a = program::endpoint($link[0])[0];
+            $b = program::endpoint($link[1])[0];
+            if ($a !== program::PLANT_ID && $b !== program::PLANT_ID) {
+                $next[$a][] = $b;
+                $indeg[$b]++;
+            }
+        }
+        $order = [];
+        $remaining = array_fill_keys($ids, true);
+        while (!empty($remaining)) {
+            $picked = null;
+            foreach ($ids as $id) {
+                if (isset($remaining[$id]) && $indeg[$id] === 0) {
+                    $picked = $id;
+                    break;
+                }
+            }
+            if ($picked === null) {
+                break;
+            }
+            unset($remaining[$picked]);
+            $order[] = $picked;
+            foreach ($next[$picked] as $to) {
+                $indeg[$to]--;
+            }
+        }
+        return $order;
+    }
+
+    /**
+     * Pre-parse block parameters into Q16 and initialize per-block runtime state.
+     *
+     * @param array $block model block
+     * @param int $dtsecq step size in seconds (Q16)
+     * @return array
+     */
+    private static function compile_block(array $block, int $dtsecq): array {
+        $c = ['id' => $block['id'], 'type' => $block['type']];
+        switch ($block['type']) {
+            case 'const':
+                $c['value'] = fixed::parse($block['value']);
+                break;
+            case 'step':
+                $c['from'] = fixed::parse($block['from']);
+                $c['to'] = fixed::parse($block['to']);
+                $c['atMs'] = $block['atMs'];
+                break;
+            case 'ramp':
+                $c['from'] = fixed::parse($block['from']);
+                $c['to'] = fixed::parse($block['to']);
+                $c['atMs'] = $block['atMs'];
+                $c['durMs'] = $block['durMs'];
+                break;
+            case 'sum':
+                $c['signs'] = $block['signs'];
+                break;
+            case 'gain':
+                $c['k'] = fixed::parse($block['k']);
+                break;
+            case 'saturation':
+                $c['lo'] = fixed::parse($block['lo']);
+                $c['hi'] = fixed::parse($block['hi']);
+                break;
+            case 'relay':
+                $c['low'] = fixed::parse($block['low']);
+                $c['high'] = fixed::parse($block['high']);
+                $c['on'] = fixed::parse($block['on']);
+                $c['off'] = fixed::parse($block['off']);
+                $c['state'] = $c['low'];
+                break;
+            case 'pid':
+                $c['kp'] = fixed::parse($block['kp']);
+                $c['ti'] = fixed::parse($block['ti']);
+                $c['td'] = fixed::parse($block['td']);
+                $c['hasLimits'] = isset($block['limits']) && is_array($block['limits']);
+                $c['lo'] = $c['hasLimits'] ? fixed::parse($block['limits'][0]) : -fixed::SAT;
+                $c['hi'] = $c['hasLimits'] ? fixed::parse($block['limits'][1]) : fixed::SAT;
+                $c['antiWindup'] = ($block['antiWindup'] ?? true) !== false;
+                $c['alphaD'] = $c['td'] > 0
+                    ? fixed::div($dtsecq, fixed::add(fixed::div($c['td'], 10 * fixed::ONE), $dtsecq))
+                    : 0;
+                $c['integral'] = 0;
+                $c['prevE'] = 0;
+                $c['filtD'] = 0;
+                break;
+        }
+        return $c;
+    }
+
+    /**
+     * Evaluate a PID block for one step (ISA form with filtered derivative and clamping anti-windup).
+     *
+     * @param array $b compiled PID block (mutated in place)
+     * @param int $e error input (Q16)
+     * @param int $step step index k
+     * @param int $dtsecq dt in seconds (Q16)
+     * @return int control output (Q16)
+     */
+    private static function eval_pid(array &$b, int $e, int $step, int $dtsecq): int {
+        if ($step > 0 && $b['td'] > 0) {
+            $de = fixed::div(fixed::sub($e, $b['prevE']), $dtsecq);
+            $rawd = fixed::mul($b['td'], $de);
+            $b['filtD'] = fixed::add($b['filtD'], fixed::mul($b['alphaD'], fixed::sub($rawd, $b['filtD'])));
+        } else {
+            $b['filtD'] = 0;
+        }
+        $di = $b['ti'] > 0 ? fixed::div(fixed::mul($e, $dtsecq), $b['ti']) : 0;
+        $nexti = fixed::add($b['integral'], $di);
+        $uraw = fixed::mul($b['kp'], fixed::add(fixed::add($e, $nexti), $b['filtD']));
+        $uout = $uraw;
+        if ($b['hasLimits']) {
+            $uout = fixed::clamp($uraw, $b['lo'], $b['hi']);
+            $satwindup = $b['antiWindup'] && $uraw !== $uout
+                && (($uraw > $b['hi'] && $e > 0) || ($uraw < $b['lo'] && $e < 0));
+            if ($satwindup) {
+                $uout = fixed::clamp(
+                    fixed::mul($b['kp'], fixed::add(fixed::add($e, $b['integral']), $b['filtD'])),
+                    $b['lo'],
+                    $b['hi']
+                );
+            } else {
+                $b['integral'] = $nexti;
+            }
+        } else {
+            $b['integral'] = $nexti;
+        }
+        $b['prevE'] = $e;
+        return $uout;
+    }
+
+    /**
+     * Evaluate one compiled block at step k.
+     *
+     * @param array $b compiled block
+     * @param int $tms current time in ms
+     * @param int $step step index k
+     * @param int $dtsecq dt in seconds (Q16)
+     * @param array $vals node output map
+     * @param array $inputs map "id.port" => source node id
+     * @return int Q16 output
+     */
+    private static function eval_block(array &$b, int $tms, int $step, int $dtsecq, array $vals, array $inputs): int {
+        $readin = static function (int $port = 1) use ($b, $vals, $inputs): int {
+            $src = $inputs[$b['id'] . '.' . $port] ?? null;
+            return $src !== null ? $vals[$src] : 0;
+        };
+        if ($b['type'] === 'const') {
+            return $b['value'];
+        }
+        if ($b['type'] === 'step') {
+            return $tms >= $b['atMs'] ? $b['to'] : $b['from'];
+        }
+        if ($b['type'] === 'ramp') {
+            if ($tms <= $b['atMs']) {
+                return $b['from'];
+            }
+            if ($b['durMs'] === 0 || $tms >= $b['atMs'] + $b['durMs']) {
+                return $b['to'];
+            }
+            $frac = fixed::ratio($tms - $b['atMs'], $b['durMs']);
+            return fixed::add($b['from'], fixed::mul(fixed::sub($b['to'], $b['from']), $frac));
+        }
+        if ($b['type'] === 'sum') {
+            $acc = 0;
+            $len = strlen($b['signs']);
+            for ($p = 1; $p <= $len; $p++) {
+                $v = $readin($p);
+                $acc = $b['signs'][$p - 1] === '+' ? fixed::add($acc, $v) : fixed::sub($acc, $v);
+            }
+            return $acc;
+        }
+        $x = $readin(1);
+        if ($b['type'] === 'gain') {
+            return fixed::mul($x, $b['k']);
+        }
+        if ($b['type'] === 'saturation') {
+            return fixed::clamp($x, $b['lo'], $b['hi']);
+        }
+        if ($b['type'] === 'relay') {
+            if ($x >= $b['on']) {
+                $b['state'] = $b['high'];
+            } else if ($x <= $b['off']) {
+                $b['state'] = $b['low'];
+            }
+            return $b['state'];
+        }
+        if ($b['type'] === 'pid') {
+            return self::eval_pid($b, $x, $step, $dtsecq);
+        }
+        return $x;
+    }
+
+    /**
+     * Compile plant state for Q16 Euler stepping.
+     *
+     * @param array $plant model plant
+     * @param int $dtms step ms
+     * @param int $dtsecq dt in seconds (Q16)
+     * @return array
+     */
+    private static function compile_plant(array $plant, int $dtms, int $dtsecq): array {
+        $p = [
+            'type' => $plant['type'],
+            'gain' => fixed::parse($plant['gain']),
+            'dtSecQ' => $dtsecq,
+            'x1' => 0,
+            'x2' => 0,
+            'alpha1' => 0,
+            'alpha2' => 0,
+            'delayLen' => 0,
+            'delayBuf' => [],
+            'delayHead' => 0,
+        ];
+        if ($plant['type'] === 'first_order' || $plant['type'] === 'first_order_dead') {
+            $p['alpha1'] = fixed::ratio($dtms, $plant['tauMs']);
+        }
+        if ($plant['type'] === 'first_order_dead') {
+            $p['delayLen'] = intdiv($plant['deadMs'], $dtms);
+            $p['delayBuf'] = $p['delayLen'] > 0 ? array_fill(0, $p['delayLen'], 0) : [];
+        }
+        if ($plant['type'] === 'second_order') {
+            $p['alpha1'] = fixed::ratio($dtms, $plant['tau1Ms']);
+            $p['alpha2'] = fixed::ratio($dtms, $plant['tau2Ms']);
+        }
+        return $p;
+    }
+
+    /**
+     * Advance the plant by one explicit Euler step.
+     *
+     * @param array $p compiled plant (mutated in place)
+     * @param int $u input (Q16)
+     */
+    private static function step_plant(array &$p, int $u): void {
+        if ($p['type'] === 'integrator') {
+            $p['x1'] = fixed::add($p['x1'], fixed::mul(fixed::mul($p['gain'], $u), $p['dtSecQ']));
+            return;
+        }
+        if ($p['type'] === 'first_order') {
+            $dx = fixed::mul(fixed::sub(fixed::mul($p['gain'], $u), $p['x1']), $p['alpha1']);
+            $p['x1'] = fixed::add($p['x1'], $dx);
+            return;
+        }
+        if ($p['type'] === 'first_order_dead') {
+            $udel = $u;
+            if ($p['delayLen'] > 0) {
+                $udel = $p['delayBuf'][$p['delayHead']];
+                $p['delayBuf'][$p['delayHead']] = $u;
+                $p['delayHead'] = ($p['delayHead'] + 1) % $p['delayLen'];
+            }
+            $dx = fixed::mul(fixed::sub(fixed::mul($p['gain'], $udel), $p['x1']), $p['alpha1']);
+            $p['x1'] = fixed::add($p['x1'], $dx);
+            return;
+        }
+        if ($p['type'] === 'second_order') {
+            $dx1 = fixed::mul(fixed::sub(fixed::mul($p['gain'], $u), $p['x1']), $p['alpha1']);
+            $dx2 = fixed::mul(fixed::sub($p['x1'], $p['x2']), $p['alpha2']);
+            $p['x1'] = fixed::add($p['x1'], $dx1);
+            $p['x2'] = fixed::add($p['x2'], $dx2);
+        }
+    }
+
+    /**
+     * Compute settling time for a given relative percentage band (2% or 5%).
+     *
+     * @param array $samples trace samples
+     * @param int $startidx index of t0
+     * @param int $finaly final output (Q16)
+     * @param int $absdelta |finalY - y0| (Q16)
+     * @param int $pct band percent (2 or 5)
+     * @param int $dtms step ms
+     * @return int|null
+     */
+    private static function settling_time(array $samples, int $startidx, int $finaly, int $absdelta, int $pct, int $dtms): ?int {
+        if ($absdelta === 0) {
+            return null;
+        }
+        $band = fixed::div(fixed::mul($absdelta, $pct * fixed::ONE), 100 * fixed::ONE);
+        $lastout = -1;
+        $count = count($samples);
+        for ($i = $startidx; $i < $count; $i++) {
+            if (abs(fixed::sub($samples[$i]['y'], $finaly)) > $band) {
+                $lastout = $i;
+            }
+        }
+        if ($lastout === -1) {
+            return 0;
+        }
+        if ($lastout === $count - 1) {
+            return null;
+        }
+        return $samples[$lastout]['tMs'] - $samples[$startidx]['tMs'] + $dtms;
+    }
+
+    /**
+     * Compute step-response metrics in Q16 / integer ms.
+     *
+     * @param array $model valid model
+     * @param array $samples trace samples
+     * @param int $dtsecq dt in seconds (Q16)
+     * @return array
+     */
+    private static function compute_metrics(array $model, array $samples, int $dtsecq): array {
+        $dtms = $model['meta']['dtMs'];
+        $t0 = 0;
+        foreach ($model['blocks'] as $block) {
+            if ($block['type'] === 'step') {
+                $t0 = $block['atMs'];
+                break;
+            }
+        }
+        $count = count($samples);
+        $startidx = min($count - 1, intdiv($t0, $dtms));
+        $y0 = $samples[$startidx]['y'];
+        $last = $samples[$count - 1];
+        $finaly = $last['y'];
+        $spfinal = $last['sp'];
+        $delta = fixed::sub($finaly, $y0);
+        $dir = $delta !== 0 ? $delta : fixed::sub($spfinal, $y0);
+
+        $peaky = $y0;
+        $peaktimems = $samples[$startidx]['tMs'];
+        $iae = 0;
+        $maxabsy = 0;
+        $maxabsu = 0;
+        for ($i = 0; $i < $count; $i++) {
+            $s = $samples[$i];
+            $maxabsy = max($maxabsy, abs($s['y']));
+            $maxabsu = max($maxabsu, abs($s['u']));
+            if ($i >= $startidx) {
+                $iae = fixed::add($iae, fixed::mul(abs(fixed::sub($s['sp'], $s['y'])), $dtsecq));
+                $better = $dir >= 0 ? $s['y'] > $peaky : $s['y'] < $peaky;
+                if ($better) {
+                    $peaky = $s['y'];
+                    $peaktimems = $s['tMs'];
+                }
+            }
+        }
+
+        $absdelta = abs($delta);
+        $overshootpct = 0;
+        $risetimems = null;
+        if ($absdelta > 0) {
+            $excess = $delta > 0 ? max(0, fixed::sub($peaky, $finaly)) : max(0, fixed::sub($finaly, $peaky));
+            $overshootpct = fixed::div(fixed::mul($excess, 100 * fixed::ONE), $absdelta);
+            $y10 = fixed::add($y0, fixed::div(fixed::mul($delta, 10 * fixed::ONE), 100 * fixed::ONE));
+            $y90 = fixed::add($y0, fixed::div(fixed::mul($delta, 90 * fixed::ONE), 100 * fixed::ONE));
+            $t10 = null;
+            $t90 = null;
+            for ($i = $startidx; $i < $count; $i++) {
+                $y = $samples[$i]['y'];
+                if ($t10 === null && ($delta > 0 ? $y >= $y10 : $y <= $y10)) {
+                    $t10 = $samples[$i]['tMs'];
+                }
+                if ($t10 !== null && $t90 === null && ($delta > 0 ? $y >= $y90 : $y <= $y90)) {
+                    $t90 = $samples[$i]['tMs'];
+                    break;
+                }
+            }
+            if ($t10 !== null && $t90 !== null) {
+                $risetimems = $t90 - $t10;
+            }
+        }
+
+        $tailstart = intdiv(($count - 1) * 4, 5);
+        $tailmin = $samples[$tailstart]['y'];
+        $tailmax = $tailmin;
+        for ($i = $tailstart + 1; $i < $count; $i++) {
+            $tailmin = min($tailmin, $samples[$i]['y']);
+            $tailmax = max($tailmax, $samples[$i]['y']);
+        }
+
+        return [
+            't0Ms' => $samples[$startidx]['tMs'],
+            'y0' => $y0,
+            'finalY' => $finaly,
+            'spFinal' => $spfinal,
+            'peakY' => $peaky,
+            'peakTimeMs' => $peaktimems,
+            'overshootPct' => $overshootpct,
+            'riseTimeMs' => $risetimems,
+            'settling2Ms' => self::settling_time($samples, $startidx, $finaly, $absdelta, 2, $dtms),
+            'settling5Ms' => self::settling_time($samples, $startidx, $finaly, $absdelta, 5, $dtms),
+            'steadyStateError' => abs(fixed::sub($spfinal, $finaly)),
+            'iae' => $iae,
+            'maxAbsY' => $maxabsy,
+            'maxAbsU' => $maxabsu,
+            'tailBand' => fixed::sub($tailmax, $tailmin),
+            'saturated' => $maxabsy >= fixed::SAT,
+        ];
+    }
+}
