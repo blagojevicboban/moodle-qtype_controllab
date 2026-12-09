@@ -15,8 +15,8 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * The server-side verifier of ControlLab questions. Phase 0: it validates the model and the checks but runs no simulation
- * yet, so every model scores 0. The simulation engine and the first check types arrive in phases A and B.
+ * The server-side verifier of ControlLab questions. Phase A: topology and classification checks with weighted partial
+ * credit. Time-domain simulation checks arrive in phase B.
  *
  * @package    qtype_controllab
  * @copyright  2026 Boban Blagojević
@@ -33,6 +33,9 @@ namespace qtype_controllab\local;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class verifier {
+    /** Supported check types in phase A. */
+    public const CHECK_TYPES = ['topology', 'classify'];
+
     /**
      * Validate the checks of a question.
      *
@@ -41,13 +44,169 @@ class verifier {
      * @return array|null null when valid, otherwise ['key' => lang string key, 'a' => placeholder]
      */
     public static function validate_checks($checks, ?array $start = null): ?array {
-        if (!is_array($checks)) {
+        if (!is_array($checks) || (count($checks) > 0 && !array_is_list($checks))) {
             return ['key' => 'error_checks', 'a' => 'json'];
         }
-        if (count($checks) > 0) {
-            return ['key' => 'error_checks', 'a' => 'no check types yet'];
+        foreach ($checks as $i => $check) {
+            $err = self::validate_one_check($check, $i + 1);
+            if ($err !== null) {
+                return ['key' => 'error_checks', 'a' => $err];
+            }
         }
         return null;
+    }
+
+    /**
+     * Validate a single check entry.
+     *
+     * @param mixed $check check definition
+     * @param int $num 1-based check number
+     * @return string|null error detail or null
+     */
+    private static function validate_one_check($check, int $num): ?string {
+        $prefix = 'check ' . $num;
+        if (!is_array($check) || !is_string($check['type'] ?? null) || !in_array($check['type'], self::CHECK_TYPES, true)) {
+            return $prefix . ' type';
+        }
+        if (array_key_exists('weight', $check)) {
+            $w = $check['weight'];
+            if ((!is_int($w) && !is_float($w)) || $w <= 0) {
+                return $prefix . ' weight';
+            }
+        }
+        if (array_key_exists('label', $check) && !is_string($check['label'])) {
+            return $prefix . ' label';
+        }
+        if ($check['type'] === 'classify') {
+            return self::validate_classify($check, $prefix);
+        }
+        return self::validate_topology($check, $prefix);
+    }
+
+    /**
+     * Validate a classify check.
+     *
+     * @param array $check check definition
+     * @param string $prefix error prefix
+     * @return string|null
+     */
+    private static function validate_classify(array $check, string $prefix): ?string {
+        $exp = $check['expected'] ?? null;
+        if (!is_array($exp) || count($exp) === 0 || array_is_list($exp)) {
+            return $prefix . ' expected';
+        }
+        foreach ($exp as $key => $val) {
+            if (!isset(program::CLASSIFICATION[$key]) || !in_array($val, program::CLASSIFICATION[$key], true)) {
+                return $prefix . ' expected ' . $key;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Validate a topology check.
+     *
+     * @param array $check check definition
+     * @param string $prefix error prefix
+     * @return string|null
+     */
+    private static function validate_topology(array $check, string $prefix): ?string {
+        $criteria = 0;
+        foreach (['closedLoop', 'negativeFeedback', 'connectedToPlant', 'lockedIntact'] as $flag) {
+            if (array_key_exists($flag, $check)) {
+                if (!is_bool($check[$flag])) {
+                    return $prefix . ' ' . $flag;
+                }
+                $criteria++;
+            }
+        }
+        if (array_key_exists('requiredTypes', $check)) {
+            $err = self::validate_required_types($check['requiredTypes'], $prefix);
+            if ($err !== null) {
+                return $err;
+            }
+            $criteria++;
+        }
+        if (array_key_exists('requiredLinks', $check)) {
+            $err = self::validate_required_links($check['requiredLinks'], $prefix);
+            if ($err !== null) {
+                return $err;
+            }
+            $criteria++;
+        }
+        return $criteria > 0 ? null : $prefix . ' empty';
+    }
+
+    /**
+     * Validate requiredTypes list in a topology check.
+     *
+     * @param mixed $list requiredTypes value
+     * @param string $prefix error prefix
+     * @return string|null
+     */
+    private static function validate_required_types($list, string $prefix): ?string {
+        if (!is_array($list) || !array_is_list($list)) {
+            return $prefix . ' requiredTypes';
+        }
+        foreach ($list as $item) {
+            if (is_string($item)) {
+                if (!isset(program::BLOCKS[$item])) {
+                    return $prefix . ' requiredTypes';
+                }
+            } else if (is_array($item) && is_string($item['type'] ?? null) && isset(program::BLOCKS[$item['type']])) {
+                if (array_key_exists('min', $item) && (!is_int($item['min']) || $item['min'] < 0)) {
+                    return $prefix . ' requiredTypes';
+                }
+                if (array_key_exists('max', $item) && (!is_int($item['max']) || $item['max'] < 0)) {
+                    return $prefix . ' requiredTypes';
+                }
+            } else {
+                return $prefix . ' requiredTypes';
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Validate requiredLinks list in a topology check.
+     *
+     * @param mixed $list requiredLinks value
+     * @param string $prefix error prefix
+     * @return string|null
+     */
+    private static function validate_required_links($list, string $prefix): ?string {
+        if (!is_array($list) || !array_is_list($list)) {
+            return $prefix . ' requiredLinks';
+        }
+        foreach ($list as $pair) {
+            if (
+                !is_array($pair) || !array_is_list($pair) || count($pair) !== 2
+                || self::parse_endpoint_spec($pair[0]) === null
+                || self::parse_endpoint_spec($pair[1]) === null
+            ) {
+                return $prefix . ' requiredLinks';
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Parse an endpoint matcher spec: "id", "id.port", "@type" or "@type.port".
+     *
+     * @param mixed $spec endpoint spec
+     * @return array|null ['kind' => 'id'|'type', 'name' => string, 'port' => int]
+     */
+    private static function parse_endpoint_spec($spec): ?array {
+        if (!is_string($spec) || !preg_match('/^(@)?([A-Za-z][A-Za-z0-9_]*)(?:\.([1-4]))?$/D', $spec, $m)) {
+            return null;
+        }
+        $istype = $m[1] === '@';
+        $name = $m[2];
+        if ($istype && !isset(program::BLOCKS[$name])) {
+            return null;
+        }
+        $port = isset($m[3]) && $m[3] !== '' ? (int) $m[3] : 0;
+        return ['kind' => $istype ? 'type' : 'id', 'name' => $name, 'port' => $port];
     }
 
     /**
@@ -71,6 +230,209 @@ class verifier {
             return $report;
         }
         $report['blocks'] = count($program['blocks']);
+        if (empty($checks)) {
+            return $report;
+        }
+        $totalweight = 0.0;
+        $earned = 0.0;
+        foreach ($checks as $check) {
+            $weight = (float) ($check['weight'] ?? 1.0);
+            $passed = $check['type'] === 'classify'
+                ? self::eval_classify($program, $check)
+                : self::eval_topology($program, $template, $check);
+            $report['results'][] = [
+                'type' => $check['type'],
+                'label' => $check['label'] ?? '',
+                'passed' => $passed,
+                'weight' => $weight,
+            ];
+            $totalweight += $weight;
+            if ($passed) {
+                $earned += $weight;
+            }
+        }
+        $report['fraction'] = $totalweight > 0.0 ? $earned / $totalweight : 0.0;
         return $report;
+    }
+
+    /**
+     * Evaluate a classify check.
+     *
+     * @param array $program submitted model
+     * @param array $check check definition
+     * @return bool
+     */
+    private static function eval_classify(array $program, array $check): bool {
+        $cls = $program['classification'] ?? [];
+        if (!is_array($cls)) {
+            return false;
+        }
+        foreach ($check['expected'] as $key => $expected) {
+            if (($cls[$key] ?? null) !== $expected) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Evaluate a topology check.
+     *
+     * @param array $program submitted model
+     * @param array $template starting model
+     * @param array $check check definition
+     * @return bool
+     */
+    private static function eval_topology(array $program, array $template, array $check): bool {
+        $topo = program::analyze_topology($program);
+        if (array_key_exists('closedLoop', $check) && $topo['closedLoop'] !== $check['closedLoop']) {
+            return false;
+        }
+        if (array_key_exists('negativeFeedback', $check) && $topo['negativeFeedback'] !== $check['negativeFeedback']) {
+            return false;
+        }
+        if (array_key_exists('connectedToPlant', $check) && $topo['hasSourceToPlant'] !== $check['connectedToPlant']) {
+            return false;
+        }
+        $checklocks = $check['lockedIntact'] ?? (!empty($template['constraints']['locked']));
+        if ($checklocks && !self::locked_intact($program, $template)) {
+            return false;
+        }
+        if (isset($check['requiredTypes']) && !self::matches_types($program, $check['requiredTypes'])) {
+            return false;
+        }
+        if (isset($check['requiredLinks']) && !self::matches_links($program, $check['requiredLinks'])) {
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Check that every locked block (and plant if locked) in the template is preserved in the submitted model.
+     *
+     * @param array $program submitted model
+     * @param array $template starting model
+     * @return bool
+     */
+    private static function locked_intact(array $program, array $template): bool {
+        $locked = $template['constraints']['locked'] ?? [];
+        if (empty($locked)) {
+            return true;
+        }
+        $subblocks = [];
+        foreach ($program['blocks'] as $b) {
+            $subblocks[$b['id']] = $b;
+        }
+        $tplblocks = [];
+        foreach ($template['blocks'] ?? [] as $b) {
+            $tplblocks[$b['id']] = $b;
+        }
+        foreach ($locked as $id) {
+            if ($id === program::PLANT_ID) {
+                if (!self::same_node($template['plant'] ?? [], $program['plant'])) {
+                    return false;
+                }
+            } else if (isset($tplblocks[$id])) {
+                if (!isset($subblocks[$id]) || !self::same_node($tplblocks[$id], $subblocks[$id])) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * True when two nodes have the same type and parameters (ignoring layout coordinates x, y).
+     *
+     * @param array $a template node
+     * @param array $b submitted node
+     * @return bool
+     */
+    private static function same_node(array $a, array $b): bool {
+        unset($a['x'], $a['y'], $b['x'], $b['y']);
+        ksort($a);
+        ksort($b);
+        return $a === $b;
+    }
+
+    /**
+     * Check requiredTypes counts against program blocks.
+     *
+     * @param array $program submitted model
+     * @param array $reqs requiredTypes list
+     * @return bool
+     */
+    private static function matches_types(array $program, array $reqs): bool {
+        $counts = [];
+        foreach ($program['blocks'] as $b) {
+            $counts[$b['type']] = ($counts[$b['type']] ?? 0) + 1;
+        }
+        foreach ($reqs as $req) {
+            if (is_string($req)) {
+                if (($counts[$req] ?? 0) < 1) {
+                    return false;
+                }
+            } else {
+                $c = $counts[$req['type']] ?? 0;
+                $min = $req['min'] ?? 1;
+                if ($c < $min || (isset($req['max']) && $c > $req['max'])) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Check that every requiredLink pair matches at least one link in the submitted model.
+     *
+     * @param array $program submitted model
+     * @param array $reqs requiredLinks list
+     * @return bool
+     */
+    private static function matches_links(array $program, array $reqs): bool {
+        $types = [];
+        foreach ($program['blocks'] as $b) {
+            $types[$b['id']] = $b['type'];
+        }
+        foreach ($reqs as $pair) {
+            $fromspec = self::parse_endpoint_spec($pair[0]);
+            $tospec = self::parse_endpoint_spec($pair[1]);
+            $found = false;
+            foreach ($program['links'] as $link) {
+                $fromep = program::endpoint($link[0]);
+                $toep = program::endpoint($link[1]);
+                if (
+                    self::endpoint_matches($fromep, $fromspec, $types)
+                    && self::endpoint_matches($toep, $tospec, $types)
+                ) {
+                    $found = true;
+                    break;
+                }
+            }
+            if (!$found) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * True when a concrete link endpoint [id, port] matches a parsed spec.
+     *
+     * @param array $ep [id, port]
+     * @param array $spec ['kind' => 'id'|'type', 'name' => string, 'port' => int]
+     * @param array $types block id => block type
+     * @return bool
+     */
+    private static function endpoint_matches(array $ep, array $spec, array $types): bool {
+        if ($spec['kind'] === 'id') {
+            if ($ep[0] !== $spec['name']) {
+                return false;
+            }
+        } else if (($types[$ep[0]] ?? null) !== $spec['name']) {
+            return false;
+        }
+        return $spec['port'] === 0 || $ep[1] === $spec['port'];
     }
 }

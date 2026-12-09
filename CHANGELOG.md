@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 - 2026-12-09 (alpha, phase A)
+- Server-side `topology` check (closed loop, negative feedback, connected source, required block types, required links with
+  exact IDs or `@type` equivalence, and locked-block integrity) and `classify` check (`loop`, `domain`, `signal`) with
+  weighted partial credit.
+- Structural topology analysis (`program::analyze_topology`) and model validation parity across 54 golden cases.
+- Quiz attempt controller (`attempt.js`) wired to the interactive editor and classification panel; renderer displays a
+  per-check pass/fail checklist in review.
+
 ## 0.1.0 - 2026-12-09 (alpha)
 - Skeleton of the ControlLab question type: the controllab-v1 model with validation on the server (the twin of the JavaScript model), Q16 fixed-point
   arithmetic checked against the same golden cases as the browser, the editing form (starting model, checks, oscilloscope option), backup and restore, privacy provider, English and Serbian strings.

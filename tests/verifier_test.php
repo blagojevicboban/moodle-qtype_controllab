@@ -20,7 +20,7 @@ use qtype_controllab\local\program;
 use qtype_controllab\local\verifier;
 
 /**
- * Unit tests for the model validation and the verifier of qtype_controllab.
+ * Unit tests for the model validation, topology analysis and verifier of qtype_controllab.
  *
  * @package    qtype_controllab
  * @copyright  2026 Boban Blagojević
@@ -30,7 +30,7 @@ use qtype_controllab\local\verifier;
  */
 final class verifier_test extends \advanced_testcase {
     /**
-     * A small valid model.
+     * A small valid open-loop model.
      *
      * @return array
      */
@@ -40,7 +40,35 @@ final class verifier_test extends \advanced_testcase {
             'meta' => ['dtMs' => 10, 'durationMs' => 10000],
             'plant' => ['type' => 'first_order', 'gain' => '2', 'tauMs' => 5000],
             'blocks' => [['id' => 'sp', 'type' => 'step', 'from' => '0', 'to' => '1', 'atMs' => 1000]],
-            'links' => [['sp', 'plant']],
+            'links' => [['sp', 'plant', 'u(t)']],
+            'classification' => ['loop' => 'open', 'domain' => 'analog', 'signal' => 'continuous'],
+        ];
+    }
+
+    /**
+     * A closed-loop model with negative feedback and custom student block IDs.
+     *
+     * @return array
+     */
+    private function closed_sample(): array {
+        return [
+            'schema' => 'controllab-v1',
+            'meta' => ['dtMs' => 10, 'durationMs' => 30000],
+            'plant' => ['type' => 'first_order', 'gain' => '2', 'tauMs' => 6000],
+            'blocks' => [
+                ['id' => 'sp', 'type' => 'step', 'from' => '0', 'to' => '40', 'atMs' => 1000],
+                ['id' => 's1', 'type' => 'sum', 'signs' => '+-'],
+                ['id' => 'g1', 'type' => 'gain', 'k' => '2'],
+                ['id' => 'pv1', 'type' => 'sensor', 'kind' => 'linear'],
+            ],
+            'links' => [
+                ['sp', 's1.1', 'w(t)'],
+                ['pv1', 's1.2', 'ym(t)'],
+                ['s1', 'g1', 'e(t)'],
+                ['g1', 'plant', 'u(t)'],
+                ['plant', 'pv1', 'y(t)'],
+            ],
+            'classification' => ['loop' => 'closed', 'domain' => 'analog', 'signal' => 'continuous'],
         ];
     }
 
@@ -49,9 +77,13 @@ final class verifier_test extends \advanced_testcase {
      */
     public function test_model_cases_match_javascript(): void {
         $cases = json_decode(file_get_contents(__DIR__ . '/fixtures/model-cases.json'), true);
-        $this->assertGreaterThan(30, count($cases));
+        $this->assertGreaterThan(35, count($cases));
         foreach ($cases as $i => $case) {
-            $this->assertSame($case['error'], program::validate($case['model']), 'case ' . $i . ' ' . json_encode($case['model']));
+            $this->assertSame(
+                $case['error'],
+                program::validate($case['model']),
+                'case ' . $i . ' ' . json_encode($case['model'])
+            );
         }
     }
 
@@ -60,6 +92,7 @@ final class verifier_test extends \advanced_testcase {
      */
     public function test_valid_model(): void {
         $this->assertNull(program::validate($this->sample()));
+        $this->assertNull(program::validate($this->closed_sample()));
     }
 
     /**
@@ -77,25 +110,107 @@ final class verifier_test extends \advanced_testcase {
     }
 
     /**
-     * Phase 0: a valid answer is reported with its block count and scores 0, a bad one is an error.
+     * Topology analysis detects open loop, closed loop and negative feedback.
      */
-    public function test_grade_reports_blocks_and_error(): void {
-        $report = verifier::grade([], [], json_encode($this->sample()));
+    public function test_analyze_topology(): void {
+        $this->assertSame(
+            ['closedLoop' => false, 'negativeFeedback' => false, 'hasSourceToPlant' => true],
+            program::analyze_topology($this->sample())
+        );
+        $this->assertSame(
+            ['closedLoop' => true, 'negativeFeedback' => true, 'hasSourceToPlant' => true],
+            program::analyze_topology($this->closed_sample())
+        );
+        $pos = $this->closed_sample();
+        $pos['blocks'][1]['signs'] = '++';
+        $this->assertSame(
+            ['closedLoop' => true, 'negativeFeedback' => false, 'hasSourceToPlant' => true],
+            program::analyze_topology($pos)
+        );
+    }
+
+    /**
+     * Validate checks accepts topology and classify checks and rejects invalid ones.
+     */
+    public function test_validate_checks(): void {
+        $this->assertNull(verifier::validate_checks([]));
+        $this->assertNull(verifier::validate_checks([
+            ['type' => 'topology', 'closedLoop' => true, 'negativeFeedback' => true, 'weight' => 2],
+            ['type' => 'classify', 'expected' => ['loop' => 'closed', 'domain' => 'analog']],
+        ]));
+        $this->assertNotNull(verifier::validate_checks('x'));
+        $this->assertNotNull(verifier::validate_checks([['type' => 'step_response']]));
+        $this->assertNotNull(verifier::validate_checks([['type' => 'topology']]));
+        $this->assertNotNull(verifier::validate_checks([['type' => 'classify', 'expected' => []]]));
+        $this->assertNotNull(verifier::validate_checks([['type' => 'classify', 'expected' => ['loop' => 'maybe']]]));
+        $this->assertNotNull(verifier::validate_checks([['type' => 'topology', 'closedLoop' => true, 'weight' => 0]]));
+    }
+
+    /**
+     * Grading topology checks supports exact ids, @type equivalence, locked blocks and partial credit.
+     */
+    public function test_grade_topology_and_classify(): void {
+        $template = [
+            'schema' => 'controllab-v1',
+            'meta' => ['dtMs' => 10, 'durationMs' => 30000],
+            'plant' => ['type' => 'first_order', 'gain' => '2', 'tauMs' => 6000],
+            'blocks' => [['id' => 'sp', 'type' => 'step', 'from' => '0', 'to' => '40', 'atMs' => 1000]],
+            'links' => [],
+            'constraints' => ['locked' => ['sp', 'plant']],
+        ];
+        $checks = [
+            [
+                'type' => 'topology',
+                'label' => 'Closed negative feedback loop',
+                'weight' => 3,
+                'closedLoop' => true,
+                'negativeFeedback' => true,
+                'connectedToPlant' => true,
+                'requiredTypes' => ['sum', 'gain', 'sensor'],
+                'requiredLinks' => [
+                    ['sp', '@sum'],
+                    ['@sum', '@gain'],
+                    ['@gain', 'plant'],
+                    ['plant', '@sensor'],
+                    ['@sensor', '@sum'],
+                ],
+            ],
+            [
+                'type' => 'classify',
+                'label' => 'System classification',
+                'weight' => 1,
+                'expected' => ['loop' => 'closed', 'domain' => 'analog'],
+            ],
+        ];
+
+        // Full pass.
+        $report = verifier::grade($template, $checks, json_encode($this->closed_sample()));
         $this->assertNull($report['error']);
-        $this->assertSame(1, $report['blocks']);
-        $this->assertSame(0.0, $report['fraction']);
+        $this->assertSame(4, $report['blocks']);
+        $this->assertSame(1.0, $report['fraction']);
+        $this->assertCount(2, $report['results']);
+        $this->assertTrue($report['results'][0]['passed']);
+        $this->assertTrue($report['results'][1]['passed']);
+
+        // Partial credit: topology passes (weight 3), classification fails (weight 1) -> 0.75.
+        $wrongcls = $this->closed_sample();
+        $wrongcls['classification']['loop'] = 'open';
+        $partial = verifier::grade($template, $checks, json_encode($wrongcls));
+        $this->assertEqualsWithDelta(0.75, $partial['fraction'], 1e-9);
+        $this->assertTrue($partial['results'][0]['passed']);
+        $this->assertFalse($partial['results'][1]['passed']);
+
+        // Tampering with locked plant fails topology check -> only classify passes (0.25).
+        $tampered = $this->closed_sample();
+        $tampered['plant']['gain'] = '99';
+        $badlock = verifier::grade($template, $checks, json_encode($tampered));
+        $this->assertEqualsWithDelta(0.25, $badlock['fraction'], 1e-9);
+        $this->assertFalse($badlock['results'][0]['passed']);
+
+        // Invalid model and oversized answer.
         $report = verifier::grade([], [], '{"schema":"x"}');
         $this->assertSame('error_program', $report['error']['key']);
         $report = verifier::grade([], [], str_repeat('x', program::MAX_BYTES + 1));
         $this->assertSame('error_answer_size', $report['error']['key']);
-    }
-
-    /**
-     * Only an empty list of checks is valid until the check types exist.
-     */
-    public function test_validate_checks(): void {
-        $this->assertNull(verifier::validate_checks([]));
-        $this->assertNotNull(verifier::validate_checks('x'));
-        $this->assertNotNull(verifier::validate_checks([['type' => 'step_response']]));
     }
 }

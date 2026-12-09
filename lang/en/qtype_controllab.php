@@ -25,8 +25,12 @@
 defined('MOODLE_INTERNAL') || die();
 
 $string['blocks_used'] = 'Blocks in the model: {$a}.';
+$string['check_classify'] = 'System classification';
+$string['check_fail'] = 'Failed';
+$string['check_pass'] = 'Passed';
+$string['check_topology'] = 'Block diagram topology';
 $string['checks'] = 'Checks (JSON)';
-$string['checks_help'] = 'A JSON array of weighted checks that the server runs on the simulation of the submitted model. The check types arrive with the simulation engine; for now the array must be empty ([]).';
+$string['checks_help'] = 'A JSON array of weighted checks evaluated on the server. Supported check types: "topology" (closedLoop, negativeFeedback, connectedToPlant, requiredTypes, requiredLinks, lockedIntact) and "classify" (expected: loop, domain, signal).';
 $string['controllabheader'] = 'ControlLab model';
 $string['error_answer_size'] = 'The answer is too large.';
 $string['error_checks'] = 'The checks are not valid: {$a}';
@@ -34,10 +38,10 @@ $string['error_program'] = 'The model is not valid: {$a}';
 $string['noresponse'] = 'No model submitted';
 $string['pleasewriteprogram'] = 'Please set up the control system.';
 $string['pluginname'] = 'ControlLab control system';
-$string['pluginname_help'] = 'The student builds, completes or tunes a control system: a block diagram, the parameters of a regulator, the characteristic of a transducer. The server runs the simulation and grades the response by checks.';
+$string['pluginname_help'] = 'The student builds, completes or classifies a control system: a block diagram, the parameters of a regulator, or the system classification. The server verifies and grades the response by checks.';
 $string['pluginnameadding'] = 'Adding a ControlLab control system question';
 $string['pluginnameediting'] = 'Editing a ControlLab control system question';
-$string['pluginnamesummary'] = 'A control systems question that the server grades by simulating the submitted model. Early alpha: it does not grade yet.';
+$string['pluginnamesummary'] = 'A control systems question graded on the server by topology and classification checks.';
 $string['privacy:metadata'] = 'The ControlLab question type does not store any personal data beyond the core question engine of Moodle.';
 $string['showmonitor'] = 'Show the oscilloscope';
 $string['showmonitor_help'] = 'Students see the oscilloscope with the response while they work.';

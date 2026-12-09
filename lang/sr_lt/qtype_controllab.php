@@ -25,8 +25,12 @@
 defined('MOODLE_INTERNAL') || die();
 
 $string['blocks_used'] = 'Blokova u modelu: {$a}.';
+$string['check_classify'] = 'Klasifikacija sistema';
+$string['check_fail'] = 'Nije prošlo';
+$string['check_pass'] = 'Prošlo';
+$string['check_topology'] = 'Topologija blok-šeme';
 $string['checks'] = 'Provere (JSON)';
-$string['checks_help'] = 'JSON niz ponderisanih provera koje server izvršava nad simulacijom poslatog modela. Tipovi provera stižu sa simulacijom; za sada niz mora biti prazan ([]).';
+$string['checks_help'] = 'JSON niz ponderisanih provera koje server izvršava nad poslatim modelom. Podržani tipovi provera: "topology" (closedLoop, negativeFeedback, connectedToPlant, requiredTypes, requiredLinks, lockedIntact) i "classify" (expected: loop, domain, signal).';
 $string['controllabheader'] = 'ControlLab model';
 $string['error_answer_size'] = 'Odgovor je prevelik.';
 $string['error_checks'] = 'Provere nisu ispravne: {$a}';
@@ -34,10 +38,10 @@ $string['error_program'] = 'Model nije ispravan: {$a}';
 $string['noresponse'] = 'Nije poslat model';
 $string['pleasewriteprogram'] = 'Podesite sistem upravljanja.';
 $string['pluginname'] = 'ControlLab sistem upravljanja';
-$string['pluginname_help'] = 'Učenik gradi, dopunjuje ili podešava sistem upravljanja: blok-šemu, parametre regulatora, karakteristiku pretvarača. Server pokreće simulaciju i ocenjuje odziv pomoću provera.';
+$string['pluginname_help'] = 'Učenik gradi, dopunjuje ili razvrstava sistem upravljanja: blok-šemu, parametre regulatora ili klasifikaciju sistema. Server proverava i ocenjuje odgovor pomoću provera.';
 $string['pluginnameadding'] = 'Dodavanje pitanja ControlLab sistem upravljanja';
 $string['pluginnameediting'] = 'Izmena pitanja ControlLab sistem upravljanja';
-$string['pluginnamesummary'] = 'Pitanje iz sistema upravljanja koje server ocenjuje simulacijom poslatog modela. Rana alfa verzija: još ne ocenjuje.';
+$string['pluginnamesummary'] = 'Pitanje iz sistema upravljanja koje server ocenjuje proverama topologije i klasifikacije.';
 $string['privacy:metadata'] = 'ControlLab tip pitanja ne čuva lične podatke osim onih u Moodle jezgru pitanja.';
 $string['showmonitor'] = 'Prikaži osciloskop';
 $string['showmonitor_help'] = 'Učenici vide osciloskop sa odzivom dok rade.';

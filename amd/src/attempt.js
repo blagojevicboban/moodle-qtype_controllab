@@ -11,10 +11,11 @@
 // GNU General Public License for more details.
 //
 // You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Quiz attempt controller of qtype_controllab: shows the workspace and writes only the program JSON into the hidden
- * answer field. The grade is computed by the server, never by this script.
+ * Quiz attempt controller of qtype_controllab: mounts the interactive workspace and writes only the program JSON into
+ * the hidden answer field on every change. The grade is computed by the server, never by this script.
  *
  * @module     qtype_controllab/attempt
  * @copyright  2026 Boban Blagojević
@@ -60,9 +61,20 @@ export async function init(config) {
     }
     await load();
     const program = parseProgram(input.value) || parseProgram(config.startProgram) || EMPTY_MODEL;
-    const workspace = new Workspace(container, {program, showPresets: false});
+    const workspace = new Workspace(container, {
+        program,
+        showPresets: false,
+        mode: config.readOnly ? 'readonly' : undefined,
+    });
+    if (!config.readOnly) {
+        workspace.changeCallback = () => {
+            const current = workspace.getProgram();
+            if (current) {
+                input.value = JSON.stringify(current);
+            }
+        };
+    }
     await workspace.ready;
-    // Phase 0 has no editor: the answer is the program as it was given.
     if (!config.readOnly && !input.value) {
         input.value = JSON.stringify(program);
     }

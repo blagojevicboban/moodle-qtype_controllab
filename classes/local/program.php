@@ -15,8 +15,8 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * The controllab-v1 model on the server: validation. The twin of amd/src/engine/model.js in filter_controllab; both
- * run tests/fixtures/model-cases.json and must give the same text for the first problem.
+ * The controllab-v1 model on the server: validation and topology analysis. The twin of amd/src/engine/model.js in
+ * filter_controllab; both run tests/fixtures/model-cases.json and must give the same text for the first problem.
  *
  * @package    qtype_controllab
  * @copyright  2026 Boban Blagojević
@@ -45,6 +45,9 @@ class program {
     /** Largest time in milliseconds. */
     private const MAX_MS = 600000;
 
+    /** Maximum length of a signal label on a link. */
+    private const MAX_SIGNAL_LABEL = 32;
+
     /** Parameters of every plant type: q = decimal strings, ms = integer milliseconds. */
     public const PLANTS = [
         'first_order' => ['q' => ['gain'], 'ms' => ['tauMs']],
@@ -68,6 +71,16 @@ class program {
 
     /** Sensor kinds known to the current phase. */
     public const SENSOR_KINDS = ['linear'];
+
+    /** Allowed values of the optional classification object. */
+    public const CLASSIFICATION = [
+        'loop' => ['open', 'closed'],
+        'domain' => ['analog', 'digital'],
+        'signal' => ['continuous', 'discrete', 'binary'],
+    ];
+
+    /** Allowed editor modes in constraints.mode. */
+    public const MODES = ['sandbox', 'readonly', 'classify'];
 
     /**
      * Validate a decoded model.
@@ -96,7 +109,10 @@ class program {
         if ($problem !== null) {
             return $problem;
         }
-        return self::has_algebraic_loop($links) ? 'algebraic loop' : null;
+        if (self::has_algebraic_loop($links)) {
+            return 'algebraic loop';
+        }
+        return self::bad_extras($model);
     }
 
     /**
@@ -113,6 +129,85 @@ class program {
     }
 
     /**
+     * Structural topology analysis of a valid controllab-v1 model.
+     *
+     * @param array $model valid decoded model
+     * @return array ['closedLoop' => bool, 'negativeFeedback' => bool, 'hasSourceToPlant' => bool]
+     */
+    public static function analyze_topology(array $model): array {
+        $adj = [];
+        $edges = [];
+        foreach ($model['links'] as $link) {
+            $a = self::endpoint($link[0])[0];
+            $t = self::endpoint($link[1]);
+            $adj[$a][] = $t[0];
+            $edges[] = ['from' => $a, 'to' => $t[0], 'port' => max($t[1], 1)];
+        }
+        $fromplant = self::reachable($adj, self::PLANT_ID, true);
+        $closedloop = isset($fromplant[self::PLANT_ID]);
+        $byid = [];
+        foreach ($model['blocks'] as $block) {
+            $byid[$block['id']] = $block;
+        }
+        $negfb = false;
+        if ($closedloop) {
+            foreach ($edges as $edge) {
+                $target = $byid[$edge['to']] ?? null;
+                $isminus = $target !== null && $target['type'] === 'sum'
+                    && ($target['signs'][$edge['port'] - 1] ?? '') === '-';
+                if ($isminus && ($edge['from'] === self::PLANT_ID || isset($fromplant[$edge['from']]))) {
+                    $toplant = self::reachable($adj, $target['id'], true);
+                    if (isset($toplant[self::PLANT_ID])) {
+                        $negfb = true;
+                        break;
+                    }
+                }
+            }
+        }
+        $hassource = false;
+        foreach ($model['blocks'] as $block) {
+            if (!empty(self::BLOCKS[$block['type']]['source'])) {
+                $reach = self::reachable($adj, $block['id'], true);
+                if (isset($reach[self::PLANT_ID])) {
+                    $hassource = true;
+                    break;
+                }
+            }
+        }
+        return [
+            'closedLoop' => $closedloop,
+            'negativeFeedback' => $negfb,
+            'hasSourceToPlant' => $hassource,
+        ];
+    }
+
+    /**
+     * Reachable node ids starting from one node.
+     *
+     * @param array $adj adjacency list
+     * @param string $start starting node id
+     * @param bool $stopatplant do not traverse out of PLANT_ID after starting
+     * @return array set of reachable ids (id => true)
+     */
+    private static function reachable(array $adj, string $start, bool $stopatplant): array {
+        $seen = [];
+        $queue = $adj[$start] ?? [];
+        while (!empty($queue)) {
+            $cur = array_shift($queue);
+            if (isset($seen[$cur])) {
+                continue;
+            }
+            $seen[$cur] = true;
+            if (!$stopatplant || $cur !== self::PLANT_ID) {
+                foreach ($adj[$cur] ?? [] as $next) {
+                    $queue[] = $next;
+                }
+            }
+        }
+        return $seen;
+    }
+
+    /**
      * True for an integer number of milliseconds in range.
      *
      * @param mixed $value
@@ -120,6 +215,24 @@ class program {
      */
     private static function is_ms($value): bool {
         return is_int($value) && $value >= 0 && $value <= self::MAX_MS;
+    }
+
+    /**
+     * Check optional x/y layout coordinates on a node.
+     *
+     * @param array $node
+     * @return string|null
+     */
+    private static function bad_coords(array $node): ?string {
+        foreach (['x', 'y'] as $key) {
+            if (array_key_exists($key, $node)) {
+                $val = $node[$key];
+                if (!is_int($val) || $val < 0 || $val > 10000) {
+                    return $key;
+                }
+            }
+        }
+        return null;
     }
 
     /**
@@ -177,7 +290,7 @@ class program {
         if ($type === 'sensor' && array_key_exists('kind', $block) && !in_array($block['kind'], self::SENSOR_KINDS, true)) {
             return 'kind';
         }
-        return null;
+        return self::bad_coords($block);
     }
 
     /**
@@ -196,12 +309,15 @@ class program {
         if (!is_int($duration) || $duration < $dt || $duration > self::MAX_MS) {
             return 'meta durationMs';
         }
+        if (array_key_exists('description', $meta) && !is_string($meta['description'])) {
+            return 'meta description';
+        }
         $plant = $model['plant'] ?? null;
         if (!is_array($plant) || !is_string($plant['type'] ?? null) || !isset(self::PLANTS[$plant['type']])) {
             return 'plant type';
         }
         $spec = self::PLANTS[$plant['type']];
-        $bad = self::bad_param($plant, $spec);
+        $bad = self::bad_param($plant, $spec) ?? self::bad_coords($plant);
         if ($bad !== null) {
             return 'plant ' . $bad;
         }
@@ -250,7 +366,11 @@ class program {
         $used = [];
         foreach ($links as $i => $link) {
             $label = 'link ' . ($i + 1);
-            $from = (is_array($link) && array_is_list($link) && count($link) === 2) ? self::endpoint($link[0]) : null;
+            $oklen = is_array($link) && array_is_list($link) && (count($link) === 2 || count($link) === 3);
+            if (!$oklen || (count($link) === 3 && (!is_string($link[2]) || strlen($link[2]) > self::MAX_SIGNAL_LABEL))) {
+                return $label;
+            }
+            $from = self::endpoint($link[0]);
             $to = $from ? self::endpoint($link[1]) : null;
             if (!$from || !$to || $from[1] !== 0 || ($from[0] !== self::PLANT_ID && !isset($nodes[$from[0]]))) {
                 return $label;
@@ -269,6 +389,49 @@ class program {
                 return $label . ' duplicate input';
             }
             $used[$key] = true;
+        }
+        return null;
+    }
+
+    /**
+     * Check optional classification and constraints sections.
+     *
+     * @param array $model
+     * @return string|null
+     */
+    private static function bad_extras(array $model): ?string {
+        if (array_key_exists('classification', $model)) {
+            $cls = $model['classification'];
+            if (!is_array($cls) || (count($cls) > 0 && array_is_list($cls))) {
+                return 'classification';
+            }
+            foreach (self::CLASSIFICATION as $key => $allowed) {
+                if (array_key_exists($key, $cls) && !in_array($cls[$key], $allowed, true)) {
+                    return 'classification ' . $key;
+                }
+            }
+        }
+        if (array_key_exists('constraints', $model)) {
+            $con = $model['constraints'];
+            if (!is_array($con) || (count($con) > 0 && array_is_list($con))) {
+                return 'constraints';
+            }
+            if (array_key_exists('locked', $con)) {
+                if (!is_array($con['locked']) || !array_is_list($con['locked'])) {
+                    return 'constraints locked';
+                }
+                foreach ($con['locked'] as $id) {
+                    if (!is_string($id)) {
+                        return 'constraints locked';
+                    }
+                }
+            }
+            if (array_key_exists('mode', $con) && !in_array($con['mode'], self::MODES, true)) {
+                return 'constraints mode';
+            }
+            if (array_key_exists('hideAnalysis', $con) && !is_bool($con['hideAnalysis'])) {
+                return 'constraints hideAnalysis';
+            }
         }
         return null;
     }

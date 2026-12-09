@@ -76,9 +76,19 @@ class qtype_controllab_renderer extends qtype_with_combined_feedback_renderer {
                 'alert alert-danger mt-2'
             );
         }
-        return html_writer::div(
-            get_string('blocks_used', 'qtype_controllab', $report['blocks']),
-            'alert alert-info mt-2'
-        );
+        if (empty($report['results'])) {
+            return html_writer::div(
+                get_string('blocks_used', 'qtype_controllab', $report['blocks']),
+                'alert alert-info mt-2'
+            );
+        }
+        $items = [];
+        foreach ($report['results'] as $res) {
+            $label = $res['label'] !== '' ? $res['label'] : get_string('check_' . $res['type'], 'qtype_controllab');
+            $badge = get_string($res['passed'] ? 'check_pass' : 'check_fail', 'qtype_controllab');
+            $cls = $res['passed'] ? 'list-group-item list-group-item-success' : 'list-group-item list-group-item-danger';
+            $items[] = html_writer::tag('li', s($label) . ': ' . s($badge), ['class' => $cls]);
+        }
+        return html_writer::tag('ul', implode('', $items), ['class' => 'list-group mt-2 qtype-controllab-results']);
     }
 }
