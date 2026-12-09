@@ -54,6 +54,8 @@ class program {
         'first_order_dead' => ['q' => ['gain'], 'ms' => ['tauMs', 'deadMs']],
         'second_order' => ['q' => ['gain'], 'ms' => ['tau1Ms', 'tau2Ms']],
         'integrator' => ['q' => ['gain'], 'ms' => []],
+        'dc_speed' => ['q' => ['gain'], 'ms' => ['tauMs']],
+        'dc_position' => ['q' => ['gain'], 'ms' => ['tauMs']],
     ];
 
     /** Parameters of every block type. A source block has no input. */
@@ -337,6 +339,37 @@ class program {
     }
 
     /**
+     * Check optional plant extras (load disturbance, tachogenerator kv, armature uMax).
+     *
+     * @param array $plant
+     * @return string|null
+     */
+    private static function bad_plant_extras(array $plant): ?string {
+        if (array_key_exists('load', $plant)) {
+            $l = $plant['load'];
+            if (
+                !is_array($l) || (count($l) > 0 && array_is_list($l))
+                || !self::is_ms($l['atMs'] ?? null) || fixed::parse($l['value'] ?? null) === null
+            ) {
+                return 'load';
+            }
+        }
+        if (array_key_exists('kv', $plant)) {
+            $kv = fixed::parse($plant['kv']);
+            if ($kv === null || $kv < 0) {
+                return 'kv';
+            }
+        }
+        if (array_key_exists('uMax', $plant)) {
+            $umax = fixed::parse($plant['uMax']);
+            if ($umax === null || $umax <= 0) {
+                return 'uMax';
+            }
+        }
+        return null;
+    }
+
+    /**
      * Check the meta object and the plant.
      *
      * @param array $model
@@ -360,7 +393,7 @@ class program {
             return 'plant type';
         }
         $spec = self::PLANTS[$plant['type']];
-        $bad = self::bad_param($plant, $spec) ?? self::bad_coords($plant);
+        $bad = self::bad_param($plant, $spec) ?? self::bad_plant_extras($plant) ?? self::bad_coords($plant);
         if ($bad !== null) {
             return 'plant ' . $bad;
         }

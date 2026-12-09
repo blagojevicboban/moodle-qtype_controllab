@@ -69,7 +69,7 @@ class simulator {
         $vals = [];
         for ($k = 0; $k <= $steps; $k++) {
             $tms = $k * $dtms;
-            $y = $plant['type'] === 'second_order' ? $plant['x2'] : $plant['x1'];
+            $y = ($plant['type'] === 'second_order' || $plant['type'] === 'dc_position') ? $plant['x2'] : $plant['x1'];
             $vals[program::PLANT_ID] = $y;
             foreach ($order as $id) {
                 $vals[$id] = self::eval_block($compiled[$id], $tms, $k, $dtsecq, $vals, $inputs);
@@ -78,7 +78,7 @@ class simulator {
             $sp = $spid !== null ? $vals[$spid] : 0;
             $samples[] = ['tMs' => $tms, 'sp' => $sp, 'y' => $y, 'u' => $u];
             if ($k < $steps) {
-                self::step_plant($plant, $u);
+                self::step_plant($plant, $u, $tms);
             }
         }
         return ['samples' => $samples, 'metrics' => self::compute_metrics($model, $samples, $dtsecq)];
@@ -322,8 +322,15 @@ class simulator {
             'delayLen' => 0,
             'delayBuf' => [],
             'delayHead' => 0,
+            'loadAtMs' => isset($plant['load']) ? $plant['load']['atMs'] : null,
+            'loadVal' => isset($plant['load']) ? fixed::parse($plant['load']['value']) : 0,
+            'kv' => isset($plant['kv']) ? fixed::parse($plant['kv']) : 0,
+            'uMax' => isset($plant['uMax']) ? fixed::parse($plant['uMax']) : 0,
         ];
-        if ($plant['type'] === 'first_order' || $plant['type'] === 'first_order_dead') {
+        if (
+            $plant['type'] === 'first_order' || $plant['type'] === 'first_order_dead'
+            || $plant['type'] === 'dc_speed' || $plant['type'] === 'dc_position'
+        ) {
             $p['alpha1'] = fixed::ratio($dtms, $plant['tauMs']);
         }
         if ($plant['type'] === 'first_order_dead') {
@@ -342,30 +349,46 @@ class simulator {
      *
      * @param array $p compiled plant (mutated in place)
      * @param int $u input (Q16)
+     * @param int $tms current time in ms
      */
-    private static function step_plant(array &$p, int $u): void {
+    private static function step_plant(array &$p, int $u, int $tms): void {
+        $ueff = $p['uMax'] > 0 ? fixed::clamp($u, -$p['uMax'], $p['uMax']) : $u;
+        $loadq = ($p['loadAtMs'] !== null && $tms >= $p['loadAtMs']) ? $p['loadVal'] : 0;
         if ($p['type'] === 'integrator') {
-            $p['x1'] = fixed::add($p['x1'], fixed::mul(fixed::mul($p['gain'], $u), $p['dtSecQ']));
+            $p['x1'] = fixed::add($p['x1'], fixed::mul(fixed::sub(fixed::mul($p['gain'], $ueff), $loadq), $p['dtSecQ']));
             return;
         }
-        if ($p['type'] === 'first_order') {
-            $dx = fixed::mul(fixed::sub(fixed::mul($p['gain'], $u), $p['x1']), $p['alpha1']);
+        if ($p['type'] === 'first_order' || $p['type'] === 'dc_speed') {
+            $dx = fixed::mul(fixed::sub(fixed::sub(fixed::mul($p['gain'], $ueff), $loadq), $p['x1']), $p['alpha1']);
             $p['x1'] = fixed::add($p['x1'], $dx);
             return;
         }
+        if ($p['type'] === 'dc_position') {
+            if ($p['kv'] > 0) {
+                $ueff = fixed::sub($ueff, fixed::mul($p['kv'], $p['x1']));
+                if ($p['uMax'] > 0) {
+                    $ueff = fixed::clamp($ueff, -$p['uMax'], $p['uMax']);
+                }
+            }
+            $dx1 = fixed::mul(fixed::sub(fixed::sub(fixed::mul($p['gain'], $ueff), $loadq), $p['x1']), $p['alpha1']);
+            $dx2 = fixed::mul($p['x1'], $p['dtSecQ']);
+            $p['x1'] = fixed::add($p['x1'], $dx1);
+            $p['x2'] = fixed::add($p['x2'], $dx2);
+            return;
+        }
         if ($p['type'] === 'first_order_dead') {
-            $udel = $u;
+            $udel = $ueff;
             if ($p['delayLen'] > 0) {
                 $udel = $p['delayBuf'][$p['delayHead']];
-                $p['delayBuf'][$p['delayHead']] = $u;
+                $p['delayBuf'][$p['delayHead']] = $ueff;
                 $p['delayHead'] = ($p['delayHead'] + 1) % $p['delayLen'];
             }
-            $dx = fixed::mul(fixed::sub(fixed::mul($p['gain'], $udel), $p['x1']), $p['alpha1']);
+            $dx = fixed::mul(fixed::sub(fixed::sub(fixed::mul($p['gain'], $udel), $loadq), $p['x1']), $p['alpha1']);
             $p['x1'] = fixed::add($p['x1'], $dx);
             return;
         }
         if ($p['type'] === 'second_order') {
-            $dx1 = fixed::mul(fixed::sub(fixed::mul($p['gain'], $u), $p['x1']), $p['alpha1']);
+            $dx1 = fixed::mul(fixed::sub(fixed::sub(fixed::mul($p['gain'], $ueff), $loadq), $p['x1']), $p['alpha1']);
             $dx2 = fixed::mul(fixed::sub($p['x1'], $p['x2']), $p['alpha2']);
             $p['x1'] = fixed::add($p['x1'], $dx1);
             $p['x2'] = fixed::add($p['x2'], $dx2);

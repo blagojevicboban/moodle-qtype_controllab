@@ -339,4 +339,44 @@ final class verifier_test extends \advanced_testcase {
         $r2 = verifier::grade($tpl, $faultchecks, json_encode($sub));
         $this->assertSame(1.0, $r2['fraction']);
     }
+
+    /**
+     * Grading servo_target check on a cascade DC position servo with load disturbance.
+     */
+    public function test_grade_servo_target(): void {
+        $servo = [
+            'schema' => 'controllab-v1',
+            'meta' => ['dtMs' => 20, 'durationMs' => 6000],
+            'plant' => [
+                'type' => 'dc_position', 'gain' => '15', 'tauMs' => 400,
+                'kv' => '0.08', 'uMax' => '24', 'load' => ['atMs' => 3000, 'value' => '12'],
+            ],
+            'blocks' => [
+                ['id' => 'sp', 'type' => 'step', 'from' => '0', 'to' => '90', 'atMs' => 200],
+                ['id' => 'sum', 'type' => 'sum', 'signs' => '+-'],
+                [
+                    'id' => 'reg', 'type' => 'pid', 'kp' => '0.8', 'ti' => '2', 'td' => '0.1',
+                    'limits' => ['-24', '24'], 'antiWindup' => true,
+                ],
+            ],
+            'links' => [['sp', 'sum.1'], ['plant', 'sum.2'], ['sum', 'reg'], ['reg', 'plant']],
+            'constraints' => ['locked' => ['sp', 'plant']],
+        ];
+        $checks = [[
+            'type' => 'servo_target',
+            'target' => '90',
+            'window' => '5',
+            'atMs' => 4500,
+            'maxOvershootPct' => '35',
+            'maxOscillation' => '5',
+        ]];
+        $this->assertNull(verifier::validate_checks($checks));
+        $r = verifier::grade($servo, $checks, json_encode($servo));
+        $this->assertSame(1.0, $r['fraction']);
+
+        // Impossible window fails.
+        $tight = [['type' => 'servo_target', 'target' => '90', 'window' => '0.01', 'atMs' => 1000]];
+        $r2 = verifier::grade($servo, $tight, json_encode($servo));
+        $this->assertSame(0.0, $r2['fraction']);
+    }
 }

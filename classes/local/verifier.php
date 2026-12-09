@@ -33,8 +33,10 @@ namespace qtype_controllab\local;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class verifier {
-    /** Supported check types through phase C. */
-    public const CHECK_TYPES = ['topology', 'classify', 'step_response', 'stable', 'tune', 'characteristic', 'fault_id'];
+    /** Supported check types through phase D. */
+    public const CHECK_TYPES = [
+        'topology', 'classify', 'step_response', 'stable', 'tune', 'characteristic', 'fault_id', 'servo_target',
+    ];
 
     /** Decimal-string (Q16) thresholds supported by step_response and tune checks. */
     private const STEP_Q_KEYS = [
@@ -100,7 +102,42 @@ class verifier {
         if ($check['type'] === 'fault_id') {
             return self::validate_fault_id($check, $prefix);
         }
+        if ($check['type'] === 'servo_target') {
+            return self::validate_servo_target($check, $prefix);
+        }
         return self::validate_step_response($check, $prefix);
+    }
+
+    /**
+     * Validate a servo_target check.
+     *
+     * @param array $check check definition
+     * @param string $prefix error prefix
+     * @return string|null
+     */
+    private static function validate_servo_target(array $check, string $prefix): ?string {
+        if (fixed::parse($check['target'] ?? null) === null) {
+            return $prefix . ' target';
+        }
+        $win = fixed::parse($check['window'] ?? null);
+        if ($win === null || $win < 0) {
+            return $prefix . ' window';
+        }
+        if (!is_int($check['atMs'] ?? null) || $check['atMs'] < 0) {
+            return $prefix . ' atMs';
+        }
+        foreach (['maxOvershootPct', 'maxOscillation'] as $k) {
+            if (array_key_exists($k, $check)) {
+                $v = fixed::parse($check[$k]);
+                if ($v === null || $v < 0) {
+                    return $prefix . ' ' . $k;
+                }
+            }
+        }
+        if (array_key_exists('lockedIntact', $check) && !is_bool($check['lockedIntact'])) {
+            return $prefix . ' lockedIntact';
+        }
+        return null;
     }
 
     /**
@@ -358,7 +395,7 @@ class verifier {
         }
         $totalweight = 0.0;
         $earned = 0.0;
-        $metrics = null;
+        $sim = null;
         foreach ($checks as $check) {
             $weight = (float) ($check['weight'] ?? 1.0);
             $type = $check['type'];
@@ -371,15 +408,17 @@ class verifier {
             } else if ($type === 'fault_id') {
                 $passed = self::eval_fault_id($program, $check);
             } else {
-                if ($metrics === null) {
-                    $metrics = simulator::run($program)['metrics'];
+                if ($sim === null) {
+                    $sim = simulator::run($program);
                 }
                 if ($type === 'stable') {
-                    $passed = self::eval_stable($metrics, $check);
+                    $passed = self::eval_stable($sim['metrics'], $check);
                 } else if ($type === 'step_response') {
-                    $passed = self::eval_step_response($metrics, $check);
+                    $passed = self::eval_step_response($sim['metrics'], $check);
+                } else if ($type === 'servo_target') {
+                    $passed = self::eval_servo_target($program, $template, $sim, $check);
                 } else {
-                    $passed = self::locked_intact($program, $template) && self::eval_step_response($metrics, $check);
+                    $passed = self::locked_intact($program, $template) && self::eval_step_response($sim['metrics'], $check);
                 }
             }
             $report['results'][] = [
@@ -476,6 +515,57 @@ class verifier {
             }
         }
         return null;
+    }
+
+    /**
+     * Evaluate a servo_target check: output stays inside [target - window, target + window] for t >= atMs,
+     * with optional overshoot, oscillation and locked-block constraints.
+     *
+     * @param array $program submitted model
+     * @param array $template starting model
+     * @param array $sim result of simulator::run()
+     * @param array $check check definition
+     * @return bool
+     */
+    private static function eval_servo_target(array $program, array $template, array $sim, array $check): bool {
+        if ($sim['metrics']['saturated']) {
+            return false;
+        }
+        $checklocks = $check['lockedIntact'] ?? (!empty($template['constraints']['locked']));
+        if ($checklocks && !self::locked_intact($program, $template)) {
+            return false;
+        }
+        if (
+            array_key_exists('maxOvershootPct', $check)
+            && $sim['metrics']['overshootPct'] > fixed::parse($check['maxOvershootPct'])
+        ) {
+            return false;
+        }
+        $target = fixed::parse($check['target']);
+        $win = fixed::parse($check['window']);
+        $atms = $check['atMs'];
+        $miny = null;
+        $maxy = null;
+        foreach ($sim['samples'] as $s) {
+            if ($s['tMs'] < $atms) {
+                continue;
+            }
+            if (abs(fixed::sub($s['y'], $target)) > $win) {
+                return false;
+            }
+            $miny = $miny === null ? $s['y'] : min($miny, $s['y']);
+            $maxy = $maxy === null ? $s['y'] : max($maxy, $s['y']);
+        }
+        if ($miny === null) {
+            return false;
+        }
+        if (
+            array_key_exists('maxOscillation', $check)
+            && fixed::sub($maxy, $miny) > fixed::parse($check['maxOscillation'])
+        ) {
+            return false;
+        }
+        return true;
     }
 
     /**

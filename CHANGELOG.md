@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 - 2026-12-09 (alpha, phase D)
+- Server-side `dc_speed` and `dc_position` plants (with `load`, `kv`, `uMax`), bit-identical to JavaScript across all
+  golden simulation cases.
+- New grading check `servo_target` (output within `[target - window, target + window]` for `t >= atMs`, with optional
+  `maxOvershootPct`, `maxOscillation`, and `lockedIntact`).
+
 ## 0.4.0 - 2026-12-09 (alpha, phase C)
 - Server-side Q16 transducer engine (`classes/local/sensors.php`), bit-identical to JavaScript across all golden sensor
   cases (`tests/fixtures/sensor-cases.json`), wired into `simulator.php` and `program.php`.
