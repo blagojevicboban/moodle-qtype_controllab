@@ -1,0 +1,46 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+/**
+ * Strings for component 'qtype_controllab', language 'en'.
+ *
+ * @package    qtype_controllab
+ * @copyright  2026 Boban Blagojević
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+defined('MOODLE_INTERNAL') || die();
+
+$string['blocks_used'] = 'Blocks in the model: {$a}.';
+$string['checks'] = 'Checks (JSON)';
+$string['checks_help'] = 'A JSON array of weighted checks that the server runs on the simulation of the submitted model. The check types arrive with the simulation engine; for now the array must be empty ([]).';
+$string['controllabheader'] = 'ControlLab model';
+$string['error_answer_size'] = 'The answer is too large.';
+$string['error_checks'] = 'The checks are not valid: {$a}';
+$string['error_program'] = 'The model is not valid: {$a}';
+$string['noresponse'] = 'No model submitted';
+$string['pleasewriteprogram'] = 'Please set up the control system.';
+$string['pluginname'] = 'ControlLab control system';
+$string['pluginname_help'] = 'The student builds, completes or tunes a control system: a block diagram, the parameters of a regulator, the characteristic of a transducer. The server runs the simulation and grades the response by checks.';
+$string['pluginnameadding'] = 'Adding a ControlLab control system question';
+$string['pluginnameediting'] = 'Editing a ControlLab control system question';
+$string['pluginnamesummary'] = 'A control systems question that the server grades by simulating the submitted model. Early alpha: it does not grade yet.';
+$string['privacy:metadata'] = 'The ControlLab question type does not store any personal data beyond the core question engine of Moodle.';
+$string['showmonitor'] = 'Show the oscilloscope';
+$string['showmonitor_help'] = 'Students see the oscilloscope with the response while they work.';
+$string['startprogram'] = 'Starting model (JSON)';
+$string['startprogram_help'] = 'The controllab-v1 model the student starts from. Use it to give a partial system or to lock parts.';
+$string['summary'] = '{$a->blocks} blocks, score {$a->percent}%';

@@ -1,0 +1,46 @@
+<?php
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+
+/**
+ * Strings for component 'qtype_controllab', language 'sr_cr'.
+ *
+ * @package    qtype_controllab
+ * @copyright  2026 Boban Blagojević
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+defined('MOODLE_INTERNAL') || die();
+
+$string['blocks_used'] = 'Блокова у моделу: {$a}.';
+$string['checks'] = 'Провере (JSON)';
+$string['checks_help'] = 'JSON низ пондерисаних провера које сервер извршава над симулацијом послатог модела. Типови провера стижу са симулацијом; за сада низ мора бити празан ([]).';
+$string['controllabheader'] = 'ControlLab модел';
+$string['error_answer_size'] = 'Одговор је превелик.';
+$string['error_checks'] = 'Провере нису исправне: {$a}';
+$string['error_program'] = 'Модел није исправан: {$a}';
+$string['noresponse'] = 'Није послат модел';
+$string['pleasewriteprogram'] = 'Подесите систем управљања.';
+$string['pluginname'] = 'ControlLab систем управљања';
+$string['pluginname_help'] = 'Ученик гради, допуњује или подешава систем управљања: блок-шему, параметре регулатора, карактеристику претварача. Сервер покреће симулацију и оцењује одзив помоћу провера.';
+$string['pluginnameadding'] = 'Додавање питања ControlLab систем управљања';
+$string['pluginnameediting'] = 'Измена питања ControlLab систем управљања';
+$string['pluginnamesummary'] = 'Питање из система управљања које сервер оцењује симулацијом послатог модела. Рана алфа верзија: још не оцењује.';
+$string['privacy:metadata'] = 'ControlLab тип питања не чува личне податке осим оних у Moodle језгру питања.';
+$string['showmonitor'] = 'Прикажи осцилоскоп';
+$string['showmonitor_help'] = 'Ученици виде осцилоскоп са одзивом док раде.';
+$string['startprogram'] = 'Почетни модел (JSON)';
+$string['startprogram_help'] = 'controllab-v1 модел од ког ученик полази. Користите га да задате делимичан систем или да закључате делове.';
+$string['summary'] = '{$a->blocks} блокова, оцена {$a->percent}%';

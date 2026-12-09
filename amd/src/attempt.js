@@ -1,0 +1,69 @@
+// This file is part of Moodle - http://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Moodle is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+
+/**
+ * Quiz attempt controller of qtype_controllab: shows the workspace and writes only the program JSON into the hidden
+ * answer field. The grade is computed by the server, never by this script.
+ *
+ * @module     qtype_controllab/attempt
+ * @copyright  2026 Boban Blagojević
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+import {Workspace} from 'filter_controllab/ui/workspace';
+import {load} from 'filter_controllab/ui/langload';
+import {validate} from 'filter_controllab/engine/model';
+
+const EMPTY_MODEL = {
+    schema: 'controllab-v1', meta: {dtMs: 10, durationMs: 10000}, plant: {type: 'integrator', gain: '1'}, blocks: [], links: [],
+};
+
+/**
+ * Parse a program JSON string; null when empty or invalid.
+ *
+ * @param {string} text JSON text
+ * @returns {(object|null)}
+ */
+function parseProgram(text) {
+    if (!text) {
+        return null;
+    }
+    try {
+        const program = JSON.parse(text);
+        return validate(program) === null ? program : null;
+    } catch (e) {
+        return null;
+    }
+}
+
+/**
+ * Mount the workspace of one question.
+ *
+ * @param {{containerId: string, inputId: string, startProgram: string, readOnly: boolean, monitor: boolean}} config
+ */
+export async function init(config) {
+    const container = document.getElementById(config.containerId);
+    const input = document.getElementById(config.inputId);
+    if (!container || !input) {
+        return;
+    }
+    await load();
+    const program = parseProgram(input.value) || parseProgram(config.startProgram) || EMPTY_MODEL;
+    const workspace = new Workspace(container, {program, showPresets: false});
+    await workspace.ready;
+    // Phase 0 has no editor: the answer is the program as it was given.
+    if (!config.readOnly && !input.value) {
+        input.value = JSON.stringify(program);
+    }
+}
