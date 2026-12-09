@@ -25,15 +25,17 @@
 defined('MOODLE_INTERNAL') || die();
 
 $string['blocks_used'] = 'Blokova u modelu: {$a}.';
+$string['check_characteristic'] = 'Karakteristika pretvarača';
 $string['check_classify'] = 'Klasifikacija sistema';
 $string['check_fail'] = 'Nije prošlo';
+$string['check_fault_id'] = 'Dijagnoza kvara';
 $string['check_pass'] = 'Prošlo';
 $string['check_stable'] = 'Stabilnost';
 $string['check_step_response'] = 'Odziv na skok';
 $string['check_topology'] = 'Topologija blok-šeme';
 $string['check_tune'] = 'Podešavanje regulatora';
 $string['checks'] = 'Provere (JSON)';
-$string['checks_help'] = 'JSON niz ponderisanih provera koje server izvršava nad poslatim modelom. Podržani tipovi provera: "topology", "classify", "step_response" (maxOvershootPct, maxRiseTimeMs, maxSettling2Ms, maxSettling5Ms, maxSteadyStateError, maxIae, minFinalY, maxFinalY, maxControl), "stable" (maxAbs, maxTailBand) i "tune".';
+$string['checks_help'] = 'JSON niz ponderisanih provera koje server izvršava nad poslatim modelom. Podržani tipovi provera: "topology", "classify", "step_response", "stable", "tune", "characteristic" (minPoints, tolerance, minSpanPct, checkSensitivity, checkHysteresis, expectedKind) i "fault_id" (expectedFault, requireReplaced).';
 $string['controllabheader'] = 'ControlLab model';
 $string['error_answer_size'] = 'Odgovor je prevelik.';
 $string['error_checks'] = 'Provere nisu ispravne: {$a}';

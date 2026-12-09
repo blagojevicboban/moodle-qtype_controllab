@@ -33,8 +33,8 @@ namespace qtype_controllab\local;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class verifier {
-    /** Supported check types through phase B. */
-    public const CHECK_TYPES = ['topology', 'classify', 'step_response', 'stable', 'tune'];
+    /** Supported check types through phase C. */
+    public const CHECK_TYPES = ['topology', 'classify', 'step_response', 'stable', 'tune', 'characteristic', 'fault_id'];
 
     /** Decimal-string (Q16) thresholds supported by step_response and tune checks. */
     private const STEP_Q_KEYS = [
@@ -94,7 +94,68 @@ class verifier {
         if ($check['type'] === 'stable') {
             return self::validate_stable($check, $prefix);
         }
+        if ($check['type'] === 'characteristic') {
+            return self::validate_characteristic($check, $prefix);
+        }
+        if ($check['type'] === 'fault_id') {
+            return self::validate_fault_id($check, $prefix);
+        }
         return self::validate_step_response($check, $prefix);
+    }
+
+    /**
+     * Validate a characteristic check.
+     *
+     * @param array $check check definition
+     * @param string $prefix error prefix
+     * @return string|null
+     */
+    private static function validate_characteristic(array $check, string $prefix): ?string {
+        if (array_key_exists('minPoints', $check) && (!is_int($check['minPoints']) || $check['minPoints'] < 1)) {
+            return $prefix . ' minPoints';
+        }
+        if (array_key_exists('tolerance', $check)) {
+            $tol = fixed::parse($check['tolerance']);
+            if ($tol === null || $tol < 0) {
+                return $prefix . ' tolerance';
+            }
+        }
+        if (array_key_exists('minSpanPct', $check)) {
+            if (!is_int($check['minSpanPct']) || $check['minSpanPct'] < 0 || $check['minSpanPct'] > 100) {
+                return $prefix . ' minSpanPct';
+            }
+        }
+        foreach (['checkSensitivity', 'checkHysteresis'] as $k) {
+            if (array_key_exists($k, $check)) {
+                $obj = $check[$k];
+                $exp = is_array($obj) ? fixed::parse($obj['expected'] ?? null) : null;
+                $tol = is_array($obj) ? fixed::parse($obj['tolerance'] ?? null) : null;
+                if ($exp === null || $tol === null || $tol < 0) {
+                    return $prefix . ' ' . $k;
+                }
+            }
+        }
+        if (array_key_exists('expectedKind', $check) && !in_array($check['expectedKind'], program::SENSOR_KINDS, true)) {
+            return $prefix . ' expectedKind';
+        }
+        return null;
+    }
+
+    /**
+     * Validate a fault_id check.
+     *
+     * @param array $check check definition
+     * @param string $prefix error prefix
+     * @return string|null
+     */
+    private static function validate_fault_id(array $check, string $prefix): ?string {
+        if (!in_array($check['expectedFault'] ?? null, sensors::FAULT_TYPES, true)) {
+            return $prefix . ' expectedFault';
+        }
+        if (array_key_exists('requireReplaced', $check) && !is_bool($check['requireReplaced'])) {
+            return $prefix . ' requireReplaced';
+        }
+        return null;
     }
 
     /**
@@ -305,6 +366,10 @@ class verifier {
                 $passed = self::eval_classify($program, $check);
             } else if ($type === 'topology') {
                 $passed = self::eval_topology($program, $template, $check);
+            } else if ($type === 'characteristic') {
+                $passed = self::eval_characteristic($program, $template, $check);
+            } else if ($type === 'fault_id') {
+                $passed = self::eval_fault_id($program, $check);
             } else {
                 if ($metrics === null) {
                     $metrics = simulator::run($program)['metrics'];
@@ -330,6 +395,111 @@ class verifier {
         }
         $report['fraction'] = $totalweight > 0.0 ? $earned / $totalweight : 0.0;
         return $report;
+    }
+
+    /**
+     * Evaluate a characteristic check (recorded points, span, sensitivity, hysteresis, catalog kind).
+     *
+     * @param array $program submitted model
+     * @param array $template starting model
+     * @param array $check check definition
+     * @return bool
+     */
+    private static function eval_characteristic(array $program, array $template, array $check): bool {
+        $sb = $program['sensorbench'] ?? [];
+        if (!is_array($sb)) {
+            return false;
+        }
+        if (isset($check['expectedKind']) && ($sb['selectedKind'] ?? null) !== $check['expectedKind']) {
+            return false;
+        }
+        foreach (['checkSensitivity' => 'sensitivity', 'checkHysteresis' => 'hysteresis'] as $ck => $field) {
+            if (isset($check[$ck])) {
+                $got = fixed::parse($sb[$field] ?? null);
+                $exp = fixed::parse($check[$ck]['expected']);
+                $tol = fixed::parse($check[$ck]['tolerance']);
+                if ($got === null || abs(fixed::sub($got, $exp)) > $tol) {
+                    return false;
+                }
+            }
+        }
+        $needsamples = array_key_exists('minPoints', $check) || array_key_exists('tolerance', $check)
+            || array_key_exists('minSpanPct', $check)
+            || (!isset($check['expectedKind']) && !isset($check['checkSensitivity']) && !isset($check['checkHysteresis']));
+        if (!$needsamples) {
+            return true;
+        }
+        $samples = $sb['samples'] ?? [];
+        $minpts = $check['minPoints'] ?? 3;
+        if (!is_array($samples) || count($samples) < $minpts) {
+            return false;
+        }
+        $sensor = self::find_sensor($template) ?? self::find_sensor($program);
+        if ($sensor === null) {
+            return false;
+        }
+        $tol = fixed::parse($check['tolerance'] ?? '0.2');
+        $minx = null;
+        $maxx = null;
+        foreach ($samples as $idx => $s) {
+            $xq = fixed::parse($s['x']);
+            $yq = fixed::parse($s['y']);
+            $dir = $s['dir'] ?? 'up';
+            $expected = sensors::eval_sensor($sensor, $xq, $dir, $idx);
+            if (abs(fixed::sub($yq, $expected)) > $tol) {
+                return false;
+            }
+            $minx = $minx === null ? $xq : min($minx, $xq);
+            $maxx = $maxx === null ? $xq : max($maxx, $xq);
+        }
+        if (isset($check['minSpanPct']) && $check['minSpanPct'] > 0) {
+            $spec = sensors::CATALOG[$sensor['kind'] ?? 'linear'] ?? sensors::CATALOG['linear'];
+            $full = fixed::sub(fixed::parse($spec['max']), fixed::parse($spec['min']));
+            $need = fixed::div(fixed::mul($full, $check['minSpanPct'] * fixed::ONE), 100 * fixed::ONE);
+            if (fixed::sub($maxx, $minx) < $need) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Find the first sensor block in a model.
+     *
+     * @param array $model decoded model
+     * @return array|null
+     */
+    private static function find_sensor(array $model): ?array {
+        foreach ($model['blocks'] ?? [] as $b) {
+            if (($b['type'] ?? '') === 'sensor') {
+                return $b;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Evaluate a fault_id check.
+     *
+     * @param array $program submitted model
+     * @param array $check check definition
+     * @return bool
+     */
+    private static function eval_fault_id(array $program, array $check): bool {
+        $sb = $program['sensorbench'] ?? [];
+        if (!is_array($sb) || ($sb['faultGuess'] ?? null) !== $check['expectedFault']) {
+            return false;
+        }
+        if (!empty($check['requireReplaced'])) {
+            if (empty($sb['replaced'])) {
+                return false;
+            }
+            $sensor = self::find_sensor($program);
+            if ($sensor !== null && isset($sensor['fault']) && ($sensor['fault']['type'] ?? 'none') !== 'none') {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

@@ -25,15 +25,17 @@
 defined('MOODLE_INTERNAL') || die();
 
 $string['blocks_used'] = 'Блокова у моделу: {$a}.';
+$string['check_characteristic'] = 'Карактеристика претварача';
 $string['check_classify'] = 'Класификација система';
 $string['check_fail'] = 'Није прошло';
+$string['check_fault_id'] = 'Дијагноза квара';
 $string['check_pass'] = 'Прошло';
 $string['check_stable'] = 'Стабилност';
 $string['check_step_response'] = 'Одзив на скок';
 $string['check_topology'] = 'Топологија блок-шеме';
 $string['check_tune'] = 'Подешавање регулатора';
 $string['checks'] = 'Провере (JSON)';
-$string['checks_help'] = 'JSON низ пондерисаних провера које сервер извршава над послатим моделом. Подржани типови провера: "topology", "classify", "step_response" (maxOvershootPct, maxRiseTimeMs, maxSettling2Ms, maxSettling5Ms, maxSteadyStateError, maxIae, minFinalY, maxFinalY, maxControl), "stable" (maxAbs, maxTailBand) и "tune".';
+$string['checks_help'] = 'JSON низ пондерисаних провера које сервер извршава над послатим моделом. Подржани типови провера: "topology", "classify", "step_response", "stable", "tune", "characteristic" (minPoints, tolerance, minSpanPct, checkSensitivity, checkHysteresis, expectedKind) и "fault_id" (expectedFault, requireReplaced).';
 $string['controllabheader'] = 'ControlLab модел';
 $string['error_answer_size'] = 'Одговор је превелик.';
 $string['error_checks'] = 'Провере нису исправне: {$a}';

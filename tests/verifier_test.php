@@ -17,16 +17,18 @@
 namespace qtype_controllab;
 
 use qtype_controllab\local\program;
+use qtype_controllab\local\sensors;
 use qtype_controllab\local\simulator;
 use qtype_controllab\local\verifier;
 
 /**
- * Unit tests for the model validation, topology analysis, simulator and verifier of qtype_controllab.
+ * Unit tests for the model validation, topology analysis, simulator, sensors and verifier of qtype_controllab.
  *
  * @package    qtype_controllab
  * @copyright  2026 Boban Blagojević
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  * @covers     \qtype_controllab\local\program
+ * @covers     \qtype_controllab\local\sensors
  * @covers     \qtype_controllab\local\simulator
  * @covers     \qtype_controllab\local\verifier
  */
@@ -271,5 +273,70 @@ final class verifier_test extends \advanced_testcase {
         $tampered['plant']['gain'] = '2';
         $r2 = verifier::grade($pid, $checks, json_encode($tampered));
         $this->assertFalse($r2['results'][2]['passed']);
+    }
+
+    /**
+     * PHP transducer evaluation is bit-identical to JavaScript across all golden sensor cases.
+     */
+    public function test_sensor_cases_match_javascript(): void {
+        $cases = json_decode(file_get_contents(__DIR__ . '/fixtures/sensor-cases.json'), true);
+        $this->assertGreaterThan(30, count($cases));
+        foreach ($cases as $i => $case) {
+            $got = sensors::eval_sensor(
+                $case['sensor'],
+                \qtype_controllab\local\fixed::parse($case['x']),
+                $case['dir'],
+                $case['step']
+            );
+            $this->assertSame($case['y'], $got, 'sensor case ' . $i);
+        }
+    }
+
+    /**
+     * Grading characteristic and fault_id checks.
+     */
+    public function test_grade_characteristic_and_fault_id(): void {
+        $tpl = [
+            'schema' => 'controllab-v1',
+            'meta' => ['dtMs' => 20, 'durationMs' => 10000],
+            'plant' => ['type' => 'first_order', 'gain' => '1', 'tauMs' => 2000],
+            'blocks' => [
+                ['id' => 'sp', 'type' => 'const', 'value' => '5'],
+                ['id' => 'pv', 'type' => 'sensor', 'kind' => 'pressure', 'hysteresis' => '0.8'],
+            ],
+            'links' => [['sp', 'plant'], ['plant', 'pv']],
+        ];
+        $sub = $tpl;
+        $sub['sensorbench'] = [
+            'samples' => [
+                ['x' => '0', 'y' => '3.6', 'dir' => 'up'],
+                ['x' => '5', 'y' => '11.6', 'dir' => 'up'],
+                ['x' => '10', 'y' => '19.6', 'dir' => 'up'],
+                ['x' => '5', 'y' => '12.4', 'dir' => 'down'],
+            ],
+            'sensitivity' => '1.6',
+            'hysteresis' => '0.8',
+            'selectedKind' => 'pressure',
+        ];
+        $checks = [[
+            'type' => 'characteristic',
+            'minPoints' => 4,
+            'tolerance' => '0.1',
+            'minSpanPct' => 80,
+            'checkSensitivity' => ['expected' => '1.6', 'tolerance' => '0.05'],
+            'checkHysteresis' => ['expected' => '0.8', 'tolerance' => '0.05'],
+            'expectedKind' => 'pressure',
+        ]];
+        $this->assertNull(verifier::validate_checks($checks));
+        $r = verifier::grade($tpl, $checks, json_encode($sub));
+        $this->assertSame(1.0, $r['fraction']);
+
+        // Fault diagnosis + replacement check.
+        $faultchecks = [['type' => 'fault_id', 'expectedFault' => 'open', 'requireReplaced' => true]];
+        $this->assertNull(verifier::validate_checks($faultchecks));
+        $sub['sensorbench']['faultGuess'] = 'open';
+        $sub['sensorbench']['replaced'] = true;
+        $r2 = verifier::grade($tpl, $faultchecks, json_encode($sub));
+        $this->assertSame(1.0, $r2['fraction']);
     }
 }

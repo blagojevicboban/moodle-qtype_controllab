@@ -70,7 +70,10 @@ class program {
     ];
 
     /** Sensor kinds known to the current phase. */
-    public const SENSOR_KINDS = ['linear'];
+    public const SENSOR_KINDS = [
+        'linear', 'pt100', 'ntc', 'thermocouple', 'potentiometer',
+        'encoder', 'tachogenerator', 'pressure', 'level', 'flow',
+    ];
 
     /** Allowed values of the optional classification object. */
     public const CLASSIFICATION = [
@@ -80,7 +83,7 @@ class program {
     ];
 
     /** Allowed editor modes in constraints.mode. */
-    public const MODES = ['sandbox', 'readonly', 'classify'];
+    public const MODES = ['sandbox', 'readonly', 'classify', 'sensorbench'];
 
     /**
      * Validate a decoded model.
@@ -257,6 +260,43 @@ class program {
     }
 
     /**
+     * Check optional sensor-specific fields.
+     *
+     * @param array $block
+     * @return string|null
+     */
+    private static function bad_sensor(array $block): ?string {
+        if (array_key_exists('kind', $block) && !in_array($block['kind'], self::SENSOR_KINDS, true)) {
+            return 'kind';
+        }
+        if (array_key_exists('offset', $block) && fixed::parse($block['offset']) === null) {
+            return 'offset';
+        }
+        if (array_key_exists('hysteresis', $block)) {
+            $h = fixed::parse($block['hysteresis']);
+            if ($h === null || $h < 0) {
+                return 'hysteresis';
+            }
+        }
+        if (array_key_exists('drift', $block) && fixed::parse($block['drift']) === null) {
+            return 'drift';
+        }
+        if (array_key_exists('fault', $block)) {
+            $f = $block['fault'];
+            if (
+                !is_array($f) || (count($f) > 0 && array_is_list($f))
+                || !in_array($f['type'] ?? null, sensors::FAULT_TYPES, true)
+            ) {
+                return 'fault';
+            }
+            if (array_key_exists('value', $f) && fixed::parse($f['value']) === null) {
+                return 'fault';
+            }
+        }
+        return null;
+    }
+
+    /**
      * Check one block beyond its numeric parameters.
      *
      * @param array $block
@@ -287,8 +327,11 @@ class program {
         if ($type === 'saturation' && fixed::parse($block['lo']) >= fixed::parse($block['hi'])) {
             return 'lo';
         }
-        if ($type === 'sensor' && array_key_exists('kind', $block) && !in_array($block['kind'], self::SENSOR_KINDS, true)) {
-            return 'kind';
+        if ($type === 'sensor') {
+            $serr = self::bad_sensor($block);
+            if ($serr !== null) {
+                return $serr;
+            }
         }
         return self::bad_coords($block);
     }
@@ -394,7 +437,48 @@ class program {
     }
 
     /**
-     * Check optional classification and constraints sections.
+     * Check optional sensorbench section.
+     *
+     * @param mixed $sb
+     * @return string|null
+     */
+    private static function bad_sensorbench($sb): ?string {
+        if (!is_array($sb) || (count($sb) > 0 && array_is_list($sb))) {
+            return 'sensorbench';
+        }
+        if (array_key_exists('samples', $sb)) {
+            if (!is_array($sb['samples']) || !array_is_list($sb['samples']) || count($sb['samples']) > 200) {
+                return 'sensorbench samples';
+            }
+            foreach ($sb['samples'] as $s) {
+                if (!is_array($s) || fixed::parse($s['x'] ?? null) === null || fixed::parse($s['y'] ?? null) === null) {
+                    return 'sensorbench samples';
+                }
+                if (array_key_exists('dir', $s) && $s['dir'] !== 'up' && $s['dir'] !== 'down') {
+                    return 'sensorbench samples';
+                }
+            }
+        }
+        if (array_key_exists('sensitivity', $sb) && fixed::parse($sb['sensitivity']) === null) {
+            return 'sensorbench sensitivity';
+        }
+        if (array_key_exists('hysteresis', $sb) && fixed::parse($sb['hysteresis']) === null) {
+            return 'sensorbench hysteresis';
+        }
+        if (array_key_exists('selectedKind', $sb) && !in_array($sb['selectedKind'], self::SENSOR_KINDS, true)) {
+            return 'sensorbench selectedKind';
+        }
+        if (array_key_exists('faultGuess', $sb) && !in_array($sb['faultGuess'], sensors::FAULT_TYPES, true)) {
+            return 'sensorbench faultGuess';
+        }
+        if (array_key_exists('replaced', $sb) && !is_bool($sb['replaced'])) {
+            return 'sensorbench replaced';
+        }
+        return null;
+    }
+
+    /**
+     * Check optional classification, constraints and sensorbench sections.
      *
      * @param array $model
      * @return string|null
@@ -432,6 +516,12 @@ class program {
             if (array_key_exists('hideAnalysis', $con) && !is_bool($con['hideAnalysis'])) {
                 return 'constraints hideAnalysis';
             }
+            if (array_key_exists('hideFault', $con) && !is_bool($con['hideFault'])) {
+                return 'constraints hideFault';
+            }
+        }
+        if (array_key_exists('sensorbench', $model)) {
+            return self::bad_sensorbench($model['sensorbench']);
         }
         return null;
     }

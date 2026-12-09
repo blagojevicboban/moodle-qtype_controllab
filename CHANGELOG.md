@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 - 2026-12-09 (alpha, phase C)
+- Server-side Q16 transducer engine (`classes/local/sensors.php`), bit-identical to JavaScript across all golden sensor
+  cases (`tests/fixtures/sensor-cases.json`), wired into `simulator.php` and `program.php`.
+- New grading checks: `characteristic` (recorded points within Q16 tolerance, range span, sensitivity, hysteresis, catalog
+  transducer choice) and `fault_id` (fault diagnosis and optional faulty-sensor replacement).
+
 ## 0.3.0 - 2026-12-09 (alpha, phase B)
 - Server-side Q16 simulation engine (`classes/local/simulator.php`), bit-identical to JavaScript across all golden
   simulation cases (`tests/fixtures/sim-cases.json`).

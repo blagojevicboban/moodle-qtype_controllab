@@ -186,6 +186,10 @@ class simulator {
                 $c['prevE'] = 0;
                 $c['filtD'] = 0;
                 break;
+            case 'sensor':
+                $c['raw'] = $block;
+                $c['prevX'] = 0;
+                break;
         }
         return $c;
     }
@@ -289,6 +293,11 @@ class simulator {
         }
         if ($b['type'] === 'pid') {
             return self::eval_pid($b, $x, $step, $dtsecq);
+        }
+        if ($b['type'] === 'sensor') {
+            $dir = $x >= $b['prevX'] ? 'up' : 'down';
+            $b['prevX'] = $x;
+            return sensors::eval_sensor($b['raw'], $x, $dir, intdiv($tms, 10000));
         }
         return $x;
     }

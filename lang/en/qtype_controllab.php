@@ -25,15 +25,17 @@
 defined('MOODLE_INTERNAL') || die();
 
 $string['blocks_used'] = 'Blocks in the model: {$a}.';
+$string['check_characteristic'] = 'Transducer characteristic';
 $string['check_classify'] = 'System classification';
 $string['check_fail'] = 'Failed';
+$string['check_fault_id'] = 'Fault diagnosis';
 $string['check_pass'] = 'Passed';
 $string['check_stable'] = 'Stability';
 $string['check_step_response'] = 'Step response';
 $string['check_topology'] = 'Block diagram topology';
 $string['check_tune'] = 'Controller tuning';
 $string['checks'] = 'Checks (JSON)';
-$string['checks_help'] = 'A JSON array of weighted checks evaluated on the server. Supported check types: "topology", "classify", "step_response" (maxOvershootPct, maxRiseTimeMs, maxSettling2Ms, maxSettling5Ms, maxSteadyStateError, maxIae, minFinalY, maxFinalY, maxControl), "stable" (maxAbs, maxTailBand), and "tune".';
+$string['checks_help'] = 'A JSON array of weighted checks evaluated on the server. Supported check types: "topology", "classify", "step_response", "stable", "tune", "characteristic" (minPoints, tolerance, minSpanPct, checkSensitivity, checkHysteresis, expectedKind), and "fault_id" (expectedFault, requireReplaced).';
 $string['controllabheader'] = 'ControlLab model';
 $string['error_answer_size'] = 'The answer is too large.';
 $string['error_checks'] = 'The checks are not valid: {$a}';
