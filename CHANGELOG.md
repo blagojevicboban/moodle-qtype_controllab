@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.8.0 - 2026-12-10 (alpha, phase G)
+- Server-side validation of optional `model.report.conclusion` in `program.php` (parity with JavaScript across 76 model cases).
+
 ## 0.7.0 - 2026-12-10 (alpha, phase F)
 - Server-side validation of `meta.scene` and `model.wiring` in `program.php`.
 - New grading check `wiring` in `verifier.php` verifying 4-20 mA and 0-10 V measuring-chain polarity, range and continuity.

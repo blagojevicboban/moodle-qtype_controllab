@@ -681,7 +681,19 @@ class program {
             }
         }
         if (array_key_exists('wiring', $model)) {
-            return self::bad_wiring($model['wiring']);
+            $werr = self::bad_wiring($model['wiring']);
+            if ($werr !== null) {
+                return $werr;
+            }
+        }
+        if (array_key_exists('report', $model)) {
+            $rep = $model['report'];
+            if (!is_array($rep) || (count($rep) > 0 && array_is_list($rep))) {
+                return 'report';
+            }
+            if (array_key_exists('conclusion', $rep) && (!is_string($rep['conclusion']) || strlen($rep['conclusion']) > 4000)) {
+                return 'report conclusion';
+            }
         }
         return null;
     }
