@@ -60,9 +60,11 @@ export async function init(config) {
         return;
     }
     await load();
-    const program = parseProgram(input.value) || parseProgram(config.startProgram) || EMPTY_MODEL;
+    const startProgram = parseProgram(config.startProgram) || EMPTY_MODEL;
+    const program = parseProgram(input.value) || startProgram;
     const workspace = new Workspace(container, {
         program,
+        originalProgram: startProgram,
         showPresets: false,
         showAnalyzer: Boolean(config.monitor),
         mode: config.readOnly ? 'readonly' : undefined,

@@ -1,6 +1,6 @@
 <div>
   <p><strong>ControlLab Question Type: Auto-graded Control Systems</strong></p>
-  <p><em>The student builds, completes or tunes a control system; the server simulates it and grades the response. Early alpha: the grading is on its way.</em></p>
+  <p><em>The student builds, completes, diagnoses, wires or tunes a control system; the Moodle server runs the bit-identical Q16 simulation and grades the response automatically.</em></p>
   <div>
     <a href="https://github.com/blagojevicboban/moodle-qtype_controllab/actions" target="_blank" rel="noreferrer noopener"><img src="https://github.com/blagojevicboban/moodle-qtype_controllab/actions/workflows/ci.yml/badge.svg" alt="Moodle Plugin CI"></a>
     <a href="https://moodle.org" target="_blank" rel="noreferrer noopener"><img src="https://img.shields.io/badge/Moodle-4.5%20to%205.3-orange.svg" alt="Moodle 4.5 to 5.3"></a>
@@ -8,16 +8,19 @@
   </div>
 
   <hr>
-  <p><strong>What's new in 0.1.0</strong></p>
+  <p><strong>What's new in 1.0.0</strong></p>
   <ul>
-    <li><strong>Skeleton:</strong> the question can be created and attempted and the answer is validated on the server. It does not grade yet.</li>
+    <li><strong>First stable release:</strong> complete server-side Q16 simulation engine and nine weighted check types with partial credit and per-check review feedback.</li>
+    <li><strong>Bit-identical grading:</strong> PHP and JavaScript share the exact same Q16 fixed-point arithmetic, validated across golden model, simulation and sensor test suites.</li>
   </ul>
 
   <hr>
-  <p><strong>Core features</strong></p>
+  <p><strong>Supported grading checks</strong></p>
   <ul>
-    <li><strong>Server-side grading:</strong> the answer is only the model; the grade is recomputed on the server.</li>
-    <li><strong>Backup and restore:</strong> the question options are included.</li>
+    <li><strong>Structure and classification:</strong> topology (closed loop, negative feedback, required blocks and exact or type-equivalent links, locked-block integrity) and classify (loop, domain, signal).</li>
+    <li><strong>Dynamic response and tuning:</strong> step_response (overshoot, rise time, 2% and 5% settling time, steady-state error, IAE, control limits), stable, tune, and servo_target.</li>
+    <li><strong>Transducers and wiring:</strong> characteristic (recorded points within Q16 tolerance, span, sensitivity, hysteresis, catalog choice), fault_id (fault diagnosis and sensor replacement), and wiring (4-20 mA and 0-10 V polarity, range and continuity).</li>
+    <li><strong>Backup and restore:</strong> full Moodle quiz backup and restore support.</li>
     <li><strong>Languages:</strong> English, Serbian Latin and Serbian Cyrillic.</li>
   </ul>
 
@@ -26,14 +29,14 @@
   <p>ControlLab has three plugins that work together. Install the filter first.</p>
   <ul>
     <li><strong>ControlLab Viewer (filter_controllab):</strong> the control systems simulator.</li>
-    <li><strong>ControlLab for TinyMCE (tiny_controllab):</strong> a TinyMCE button that inserts and edits programs in pages, books, lessons and quiz text.</li>
+    <li><strong>ControlLab for TinyMCE (tiny_controllab):</strong> a TinyMCE button that inserts and edits systems in pages, books, lessons and quiz text.</li>
     <li><strong>ControlLab question type (qtype_controllab):</strong> auto-graded control systems questions. (this plugin)</li>
   </ul>
 
   <hr>
   <p><strong>Requirements and privacy</strong></p>
   <ul>
-    <li>Moodle 4.5 to 5.3 with the ControlLab filter (filter_controllab) installed.</li>
-    <li>The plugin stores no personal data beyond the core question engine.</li>
+    <li>Moodle 4.5 to 5.3, PHP 8.2+, with ControlLab Viewer (filter_controllab 1.0.0+) installed.</li>
+    <li>The plugin stores no personal data beyond the core Moodle question engine.</li>
   </ul>
 </div>

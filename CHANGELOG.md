@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0 - 2026-12-10 (stable)
+- First stable release (`MATURITY_STABLE`) for Moodle 4.5 to 5.3: server-side Q16 simulation engine bit-identical to
+  JavaScript, supporting 9 weighted check types (`topology`, `classify`, `step_response`, `stable`, `tune`,
+  `characteristic`, `fault_id`, `servo_target`, `wiring`) with partial credit and per-check review feedback.
+- Updated `description.html` and dependency to `filter_controllab` 1.0.0 (`2026121003`).
+
 ## 0.8.0 - 2026-12-10 (alpha, phase G)
 - Server-side validation of optional `model.report.conclusion` in `program.php` (parity with JavaScript across 76 model cases).
 
