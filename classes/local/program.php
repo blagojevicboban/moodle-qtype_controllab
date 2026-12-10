@@ -86,7 +86,19 @@ class program {
     ];
 
     /** Allowed editor modes in constraints.mode. */
-    public const MODES = ['sandbox', 'readonly', 'classify', 'sensorbench'];
+    public const MODES = ['sandbox', 'readonly', 'classify', 'sensorbench', 'wiring'];
+
+    /** Allowed process scene types in meta.scene. */
+    public const SCENES = ['boiler', 'tank', 'flow', 'pressure', 'humidity', 'lighting'];
+
+    /** Allowed wiring standards. */
+    public const WIRING_STANDARDS = ['4-20mA', '0-10V'];
+
+    /** Allowed terminals in measuring-chain wiring exercises. */
+    public const WIRING_TERMINALS = [
+        'psu.+', 'psu.-', 'tx.+', 'tx.-', 'tx.out',
+        'amp.in+', 'amp.in-', 'amp.out+', 'amp.out-', 'ctrl.in+', 'ctrl.in-',
+    ];
 
     /**
      * Validate a decoded model.
@@ -451,6 +463,9 @@ class program {
         if (array_key_exists('description', $meta) && !is_string($meta['description'])) {
             return 'meta description';
         }
+        if (array_key_exists('scene', $meta) && !in_array($meta['scene'], self::SCENES, true)) {
+            return 'meta scene';
+        }
         if (array_key_exists('digital', $meta)) {
             $derr = self::bad_digital($meta['digital'], $dt);
             if ($derr !== null) {
@@ -580,7 +595,44 @@ class program {
     }
 
     /**
-     * Check optional classification, constraints and sensorbench sections.
+     * Check optional wiring section.
+     *
+     * @param mixed $w
+     * @return string|null
+     */
+    private static function bad_wiring($w): ?string {
+        if (!is_array($w) || (count($w) > 0 && array_is_list($w))) {
+            return 'wiring';
+        }
+        if (!in_array($w['standard'] ?? null, self::WIRING_STANDARDS, true)) {
+            return 'wiring standard';
+        }
+        $sup = $w['supplyV'] ?? null;
+        if ($sup !== 12 && $sup !== 24) {
+            return 'wiring supplyV';
+        }
+        if (array_key_exists('selectedRange', $w) && !in_array($w['selectedRange'], self::WIRING_STANDARDS, true)) {
+            return 'wiring selectedRange';
+        }
+        $conns = $w['connections'] ?? null;
+        if (!is_array($conns) || !array_is_list($conns) || count($conns) > 20) {
+            return 'wiring connections';
+        }
+        foreach ($conns as $pair) {
+            if (
+                !is_array($pair) || !array_is_list($pair) || count($pair) !== 2
+                || !in_array($pair[0], self::WIRING_TERMINALS, true)
+                || !in_array($pair[1], self::WIRING_TERMINALS, true)
+                || $pair[0] === $pair[1]
+            ) {
+                return 'wiring connections';
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Check optional classification, constraints, sensorbench and wiring sections.
      *
      * @param array $model
      * @return string|null
@@ -623,7 +675,13 @@ class program {
             }
         }
         if (array_key_exists('sensorbench', $model)) {
-            return self::bad_sensorbench($model['sensorbench']);
+            $serr = self::bad_sensorbench($model['sensorbench']);
+            if ($serr !== null) {
+                return $serr;
+            }
+        }
+        if (array_key_exists('wiring', $model)) {
+            return self::bad_wiring($model['wiring']);
         }
         return null;
     }

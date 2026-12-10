@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.0 - 2026-12-10 (alpha, phase F)
+- Server-side validation of `meta.scene` and `model.wiring` in `program.php`.
+- New grading check `wiring` in `verifier.php` verifying 4-20 mA and 0-10 V measuring-chain polarity, range and continuity.
+
 ## 0.6.0 - 2026-12-10 (alpha, phase E)
 - Server-side `fuzzy` block validation and Q16 evaluation (3x3 / 5x5 triangular memberships + weighted-average
   defuzzification) and `meta.digital` zero-order hold sampling + uniform A/D quantization in `simulator.php`, bit-identical

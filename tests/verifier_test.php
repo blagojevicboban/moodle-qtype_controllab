@@ -379,4 +379,30 @@ final class verifier_test extends \advanced_testcase {
         $r2 = verifier::grade($servo, $tight, json_encode($servo));
         $this->assertSame(0.0, $r2['fraction']);
     }
+
+    /**
+     * Grading measuring-chain wiring check (4-20 mA loop).
+     */
+    public function test_grade_wiring(): void {
+        $model = [
+            'schema' => 'controllab-v1',
+            'meta' => ['dtMs' => 20, 'durationMs' => 10000],
+            'plant' => ['type' => 'first_order', 'gain' => '1', 'tauMs' => 2000],
+            'blocks' => [['id' => 'sp', 'type' => 'const', 'value' => '50']],
+            'links' => [['sp', 'plant']],
+            'wiring' => [
+                'standard' => '4-20mA',
+                'supplyV' => 24,
+                'selectedRange' => '4-20mA',
+                'connections' => [['psu.+', 'tx.+'], ['tx.-', 'ctrl.in+'], ['ctrl.in-', 'psu.-']],
+            ],
+        ];
+        $checks = [['type' => 'wiring', 'standard' => '4-20mA']];
+        $this->assertNull(verifier::validate_checks($checks));
+        $this->assertSame(1.0, verifier::grade($model, $checks, json_encode($model))['fraction']);
+
+        $bad = $model;
+        $bad['wiring']['selectedRange'] = '0-10V';
+        $this->assertSame(0.0, verifier::grade($model, $checks, json_encode($bad))['fraction']);
+    }
 }

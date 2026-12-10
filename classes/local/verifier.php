@@ -33,9 +33,10 @@ namespace qtype_controllab\local;
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 class verifier {
-    /** Supported check types through phase D. */
+    /** Supported check types through phase F. */
     public const CHECK_TYPES = [
-        'topology', 'classify', 'step_response', 'stable', 'tune', 'characteristic', 'fault_id', 'servo_target',
+        'topology', 'classify', 'step_response', 'stable', 'tune',
+        'characteristic', 'fault_id', 'servo_target', 'wiring',
     ];
 
     /** Decimal-string (Q16) thresholds supported by step_response and tune checks. */
@@ -104,6 +105,12 @@ class verifier {
         }
         if ($check['type'] === 'servo_target') {
             return self::validate_servo_target($check, $prefix);
+        }
+        if ($check['type'] === 'wiring') {
+            if (array_key_exists('standard', $check) && !in_array($check['standard'], program::WIRING_STANDARDS, true)) {
+                return $prefix . ' standard';
+            }
+            return null;
         }
         return self::validate_step_response($check, $prefix);
     }
@@ -407,6 +414,8 @@ class verifier {
                 $passed = self::eval_characteristic($program, $template, $check);
             } else if ($type === 'fault_id') {
                 $passed = self::eval_fault_id($program, $check);
+            } else if ($type === 'wiring') {
+                $passed = self::eval_wiring($program, $check);
             } else {
                 if ($sim === null) {
                     $sim = simulator::run($program);
@@ -515,6 +524,55 @@ class verifier {
             }
         }
         return null;
+    }
+
+    /**
+     * Evaluate a measuring-chain wiring check (same rules as filter_controllab/engine/wiringcheck.js).
+     *
+     * @param array $program submitted model
+     * @param array $check check definition
+     * @return bool
+     */
+    private static function eval_wiring(array $program, array $check): bool {
+        $w = $program['wiring'] ?? null;
+        if (!is_array($w)) {
+            return false;
+        }
+        $std = $check['standard'] ?? ($w['standard'] ?? null);
+        if (($w['selectedRange'] ?? null) !== $std) {
+            return false;
+        }
+        $edgekey = static function (string $a, string $b): string {
+            return $a < $b ? $a . '|' . $b : $b . '|' . $a;
+        };
+        $conns = [];
+        foreach ($w['connections'] ?? [] as $pair) {
+            $conns[$edgekey($pair[0], $pair[1])] = true;
+        }
+        if (isset($conns[$edgekey('psu.+', 'psu.-')])) {
+            return false;
+        }
+        $reversed = [
+            ['psu.+', 'tx.-'], ['psu.+', 'ctrl.in-'], ['psu.-', 'tx.+'],
+            ['amp.out+', 'ctrl.in-'], ['amp.out-', 'ctrl.in+'],
+        ];
+        foreach ($reversed as $pair) {
+            if (isset($conns[$edgekey($pair[0], $pair[1])])) {
+                return false;
+            }
+        }
+        $required = $std === '0-10V'
+            ? [
+                ['psu.+', 'tx.+'], ['psu.-', 'tx.-'], ['tx.out', 'amp.in+'],
+                ['amp.in-', 'psu.-'], ['amp.out+', 'ctrl.in+'], ['amp.out-', 'ctrl.in-'],
+            ]
+            : [['psu.+', 'tx.+'], ['tx.-', 'ctrl.in+'], ['ctrl.in-', 'psu.-']];
+        foreach ($required as $pair) {
+            if (!isset($conns[$edgekey($pair[0], $pair[1])])) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
