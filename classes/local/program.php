@@ -68,6 +68,7 @@ class program {
         'saturation' => ['q' => ['lo', 'hi'], 'ms' => [], 'source' => false],
         'pid' => ['q' => ['kp', 'ti', 'td'], 'ms' => [], 'source' => false],
         'relay' => ['q' => ['low', 'high', 'on', 'off'], 'ms' => [], 'source' => false],
+        'fuzzy' => ['q' => ['eMax', 'deMax', 'uMax'], 'ms' => [], 'source' => false],
         'sensor' => ['q' => [], 'ms' => [], 'source' => false],
     ];
 
@@ -299,6 +300,33 @@ class program {
     }
 
     /**
+     * Check fuzzy block fields (positive scales, size 3 or 5, valid rules array).
+     *
+     * @param array $block
+     * @return string|null
+     */
+    private static function bad_fuzzy(array $block): ?string {
+        if (fixed::parse($block['eMax']) <= 0 || fixed::parse($block['deMax']) <= 0 || fixed::parse($block['uMax']) <= 0) {
+            return 'eMax';
+        }
+        $size = $block['size'] ?? null;
+        if ($size !== 3 && $size !== 5) {
+            return 'size';
+        }
+        $maxl = intdiv($size - 1, 2);
+        $rules = $block['rules'] ?? null;
+        if (!is_array($rules) || !array_is_list($rules) || count($rules) !== $size * $size) {
+            return 'rules';
+        }
+        foreach ($rules as $v) {
+            if (!is_int($v) || $v < -$maxl || $v > $maxl) {
+                return 'rules';
+            }
+        }
+        return null;
+    }
+
+    /**
      * Check one block beyond its numeric parameters.
      *
      * @param array $block
@@ -333,6 +361,12 @@ class program {
             $serr = self::bad_sensor($block);
             if ($serr !== null) {
                 return $serr;
+            }
+        }
+        if ($type === 'fuzzy') {
+            $ferr = self::bad_fuzzy($block);
+            if ($ferr !== null) {
+                return $ferr;
             }
         }
         return self::bad_coords($block);
@@ -370,6 +404,35 @@ class program {
     }
 
     /**
+     * Check optional meta.digital section.
+     *
+     * @param mixed $dig
+     * @param int $dt
+     * @return string|null
+     */
+    private static function bad_digital($dig, int $dt): ?string {
+        if (!is_array($dig) || (count($dig) > 0 && array_is_list($dig))) {
+            return 'meta digital';
+        }
+        $sm = $dig['sampleMs'] ?? null;
+        if (!is_int($sm) || $sm < $dt || $sm > 10000 || $sm % $dt !== 0) {
+            return 'meta digital sampleMs';
+        }
+        if (array_key_exists('adcBits', $dig)) {
+            $bits = $dig['adcBits'];
+            if (!is_int($bits) || ($bits !== 0 && ($bits < 2 || $bits > 16))) {
+                return 'meta digital adcBits';
+            }
+        }
+        $lo = array_key_exists('adcMin', $dig) ? fixed::parse($dig['adcMin']) : fixed::parse('0');
+        $hi = array_key_exists('adcMax', $dig) ? fixed::parse($dig['adcMax']) : fixed::parse('100');
+        if ($lo === null || $hi === null || $lo >= $hi) {
+            return 'meta digital adcMin';
+        }
+        return null;
+    }
+
+    /**
      * Check the meta object and the plant.
      *
      * @param array $model
@@ -387,6 +450,12 @@ class program {
         }
         if (array_key_exists('description', $meta) && !is_string($meta['description'])) {
             return 'meta description';
+        }
+        if (array_key_exists('digital', $meta)) {
+            $derr = self::bad_digital($meta['digital'], $dt);
+            if ($derr !== null) {
+                return $derr;
+            }
         }
         $plant = $model['plant'] ?? null;
         if (!is_array($plant) || !is_string($plant['type'] ?? null) || !isset(self::PLANTS[$plant['type']])) {

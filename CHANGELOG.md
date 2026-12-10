@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0 - 2026-12-10 (alpha, phase E)
+- Server-side `fuzzy` block validation and Q16 evaluation (3x3 / 5x5 triangular memberships + weighted-average
+  defuzzification) and `meta.digital` zero-order hold sampling + uniform A/D quantization in `simulator.php`, bit-identical
+  to JavaScript across all 9 golden simulation cases.
+
 ## 0.5.0 - 2026-12-09 (alpha, phase D)
 - Server-side `dc_speed` and `dc_position` plants (with `load`, `kv`, `uMax`), bit-identical to JavaScript across all
   golden simulation cases.

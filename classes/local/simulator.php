@@ -44,10 +44,17 @@ class simulator {
         $dtms = $model['meta']['dtMs'];
         $steps = intdiv($model['meta']['durationMs'], $dtms);
         $dtsecq = fixed::ratio($dtms, 1000);
+        $dig = $model['meta']['digital'] ?? null;
+        $samplems = is_array($dig) ? $dig['sampleMs'] : $dtms;
+        $dtctrlq = fixed::ratio($samplems, 1000);
+        $adcbits = (is_array($dig) && isset($dig['adcBits'])) ? $dig['adcBits'] : 0;
+        $adcmin = (is_array($dig) && isset($dig['adcMin'])) ? fixed::parse($dig['adcMin']) : fixed::parse('0');
+        $adcmax = (is_array($dig) && isset($dig['adcMax'])) ? fixed::parse($dig['adcMax']) : fixed::parse('100');
+
         $order = self::topo_order($model);
         $compiled = [];
         foreach ($model['blocks'] as $block) {
-            $compiled[$block['id']] = self::compile_block($block, $dtsecq);
+            $compiled[$block['id']] = self::compile_block($block, $dtctrlq);
         }
         $inputs = [];
         foreach ($model['links'] as $link) {
@@ -67,21 +74,51 @@ class simulator {
 
         $samples = [];
         $vals = [];
+        $heldu = 0;
+        $heldsp = 0;
+        $ctrlstep = 0;
         for ($k = 0; $k <= $steps; $k++) {
             $tms = $k * $dtms;
             $y = ($plant['type'] === 'second_order' || $plant['type'] === 'dc_position') ? $plant['x2'] : $plant['x1'];
-            $vals[program::PLANT_ID] = $y;
-            foreach ($order as $id) {
-                $vals[$id] = self::eval_block($compiled[$id], $tms, $k, $dtsecq, $vals, $inputs);
+            if ($tms % $samplems === 0) {
+                $vals[program::PLANT_ID] = self::quantize_adc($y, $adcbits, $adcmin, $adcmax);
+                foreach ($order as $id) {
+                    $vals[$id] = self::eval_block($compiled[$id], $tms, $ctrlstep, $dtctrlq, $vals, $inputs);
+                }
+                $heldu = $plantinsrc !== null ? $vals[$plantinsrc] : 0;
+                $heldsp = $spid !== null ? $vals[$spid] : 0;
+                $ctrlstep++;
             }
-            $u = $plantinsrc !== null ? $vals[$plantinsrc] : 0;
-            $sp = $spid !== null ? $vals[$spid] : 0;
-            $samples[] = ['tMs' => $tms, 'sp' => $sp, 'y' => $y, 'u' => $u];
+            $samples[] = ['tMs' => $tms, 'sp' => $heldsp, 'y' => $y, 'u' => $heldu];
             if ($k < $steps) {
-                self::step_plant($plant, $u, $tms);
+                self::step_plant($plant, $heldu, $tms);
             }
         }
         return ['samples' => $samples, 'metrics' => self::compute_metrics($model, $samples, $dtsecq)];
+    }
+
+    /**
+     * Quantize a Q16 value through an N-bit uniform A/D converter on [loQ, hiQ].
+     *
+     * @param int $val Q16 input
+     * @param int $bits ADC resolution (0 = disabled)
+     * @param int $loq range min (Q16)
+     * @param int $hiq range max (Q16)
+     * @return int
+     */
+    private static function quantize_adc(int $val, int $bits, int $loq, int $hiq): int {
+        if ($bits <= 0) {
+            return $val;
+        }
+        $levels = (1 << $bits) - 1;
+        $clamped = fixed::clamp($val, $loq, $hiq);
+        $stepq = fixed::div(fixed::sub($hiq, $loq), $levels * fixed::ONE);
+        if ($stepq <= 0) {
+            return $clamped;
+        }
+        $offset = fixed::sub($clamped, $loq);
+        $qidx = min($levels, max(0, intdiv($offset + intdiv($stepq, 2), $stepq)));
+        return fixed::add($loq, fixed::mul($qidx * fixed::ONE, $stepq));
     }
 
     /**
@@ -190,8 +227,69 @@ class simulator {
                 $c['raw'] = $block;
                 $c['prevX'] = 0;
                 break;
+            case 'fuzzy':
+                $c['eMax'] = fixed::parse($block['eMax']);
+                $c['deMax'] = fixed::parse($block['deMax']);
+                $c['uMax'] = fixed::parse($block['uMax']);
+                $c['size'] = $block['size'];
+                $c['rules'] = $block['rules'];
+                $c['prevE'] = 0;
+                break;
         }
         return $c;
+    }
+
+    /**
+     * Evaluate a fuzzy controller at Q16 (eQ, deQ).
+     *
+     * @param int $emaxq positive Q16 error scale
+     * @param int $demaxq positive Q16 error-rate scale
+     * @param int $umaxq positive Q16 output scale
+     * @param int $size 3 or 5
+     * @param array $rules size*size output levels
+     * @param int $eq error (Q16)
+     * @param int $deq error rate (Q16)
+     * @return int control output (Q16)
+     */
+    private static function eval_fuzzy_point(
+        int $emaxq,
+        int $demaxq,
+        int $umaxq,
+        int $size,
+        array $rules,
+        int $eq,
+        int $deq
+    ): int {
+        $enorm = fixed::clamp(fixed::div($eq, $emaxq), -fixed::ONE, fixed::ONE);
+        $denorm = fixed::clamp(fixed::div($deq, $demaxq), -fixed::ONE, fixed::ONE);
+        $maxl = intdiv($size - 1, 2);
+        $width = intdiv(fixed::ONE, $maxl);
+        $mue = [];
+        $mude = [];
+        for ($i = 0; $i < $size; $i++) {
+            $c = -fixed::ONE + $i * $width;
+            $me = fixed::ONE - fixed::div(abs(fixed::sub($enorm, $c)), $width);
+            $md = fixed::ONE - fixed::div(abs(fixed::sub($denorm, $c)), $width);
+            $mue[] = $me > 0 ? $me : 0;
+            $mude[] = $md > 0 ? $md : 0;
+        }
+        $num = 0;
+        $den = 0;
+        for ($i = 0; $i < $size; $i++) {
+            if ($mue[$i] === 0) {
+                continue;
+            }
+            for ($j = 0; $j < $size; $j++) {
+                $w = $mue[$i] < $mude[$j] ? $mue[$i] : $mude[$j];
+                if ($w <= 0) {
+                    continue;
+                }
+                $outq = fixed::div(fixed::mul($rules[$i * $size + $j] * fixed::ONE, $umaxq), $maxl * fixed::ONE);
+                $num = fixed::add($num, fixed::mul($w, $outq));
+                $den = fixed::add($den, $w);
+            }
+        }
+        return $den > 0 ? fixed::div($num, $den) : 0;
     }
 
     /**
@@ -293,6 +391,11 @@ class simulator {
         }
         if ($b['type'] === 'pid') {
             return self::eval_pid($b, $x, $step, $dtsecq);
+        }
+        if ($b['type'] === 'fuzzy') {
+            $de = $step > 0 ? fixed::div(fixed::sub($x, $b['prevE']), $dtsecq) : 0;
+            $b['prevE'] = $x;
+            return self::eval_fuzzy_point($b['eMax'], $b['deMax'], $b['uMax'], $b['size'], $b['rules'], $x, $de);
         }
         if ($b['type'] === 'sensor') {
             $dir = $x >= $b['prevX'] ? 'up' : 'down';
