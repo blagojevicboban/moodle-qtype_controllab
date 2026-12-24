@@ -77,6 +77,7 @@ class qtype_controllab extends question_type {
         $options->showmonitor = !empty($question->showmonitor) ? 1 : 0;
         $options = $this->save_combined_feedback_helper($options, $question, $context, true);
         $DB->update_record('qtype_controllab_options', $options);
+        $this->save_hints($question, true);
         return $options;
     }
 
@@ -89,5 +90,47 @@ class qtype_controllab extends question_type {
     protected function initialise_question_instance(question_definition $question, $questiondata) {
         parent::initialise_question_instance($question, $questiondata);
         $this->initialise_combined_feedback($question, $questiondata, true);
+    }
+
+    /**
+     * Export a question to Moodle XML.
+     *
+     * The method of the base class writes the combined feedback as plain fields, which cannot be imported again.
+     *
+     * @param object $question
+     * @param qformat_xml $format
+     * @param mixed $extra
+     * @return string
+     */
+    public function export_to_xml($question, qformat_xml $format, $extra = null) {
+        $xml = '';
+        foreach (['startprogram', 'checks', 'showmonitor'] as $field) {
+            $xml .= "    <{$field}>" . $format->xml_escape($question->options->$field) . "</{$field}>\n";
+        }
+        return $xml . $format->write_combined_feedback($question->options, $question->id, $question->contextid);
+    }
+
+    /**
+     * Import a question from Moodle XML.
+     *
+     * @param array $data
+     * @param object $question
+     * @param qformat_xml $format
+     * @param mixed $extra
+     * @return object|bool the question, or false when it is of another type
+     */
+    public function import_from_xml($data, $question, qformat_xml $format, $extra = null) {
+        // The method of the base class expects answers, which this type does not have.
+        if (($data['@']['type'] ?? '') !== $this->name()) {
+            return false;
+        }
+        $imported = $format->import_headers($data);
+        $imported->qtype = $this->name();
+        $imported->startprogram = $format->getpath($data, ['#', 'startprogram', 0, '#'], '');
+        $imported->checks = $format->getpath($data, ['#', 'checks', 0, '#'], '[]');
+        $imported->showmonitor = (int) $format->getpath($data, ['#', 'showmonitor', 0, '#'], 0);
+        $format->import_combined_feedback($imported, $data, true);
+        $format->import_hints($imported, $data, true, false, $format->get_format($imported->questiontextformat));
+        return $imported;
     }
 }

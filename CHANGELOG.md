@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1 - 2026-12-24 (stable)
+- ControlLab questions exported to Moodle XML can be imported again (the combined feedback broke the import).
+- Hints are saved, and the edit form shows the saved feedback and hints again.
+
 ## 1.0.0 - 2026-12-10 (stable)
 - First stable release (`MATURITY_STABLE`) for Moodle 4.5 to 5.3: server-side Q16 simulation engine bit-identical to
   JavaScript, supporting 9 weighted check types (`topology`, `classify`, `step_response`, `stable`, `tune`,
