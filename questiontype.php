@@ -133,4 +133,29 @@ class qtype_controllab extends question_type {
         $format->import_hints($imported, $data, true, false, $format->get_format($imported->questiontextformat));
         return $imported;
     }
+
+    /**
+     * Move the files of the question to another context.
+     *
+     * @param int $questionid questionid
+     * @param int $oldcontextid oldcontextid
+     * @param int $newcontextid newcontextid
+     */
+    public function move_files($questionid, $oldcontextid, $newcontextid) {
+        parent::move_files($questionid, $oldcontextid, $newcontextid);
+        $this->move_files_in_combined_feedback($questionid, $oldcontextid, $newcontextid);
+        $this->move_files_in_hints($questionid, $oldcontextid, $newcontextid);
+    }
+
+    /**
+     * Delete the files of the question.
+     *
+     * @param int $questionid questionid
+     * @param int $contextid contextid
+     */
+    protected function delete_files($questionid, $contextid) {
+        parent::delete_files($questionid, $contextid);
+        $this->delete_files_in_combined_feedback($questionid, $contextid);
+        $this->delete_files_in_hints($questionid, $contextid);
+    }
 }

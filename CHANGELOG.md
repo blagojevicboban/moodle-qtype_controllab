@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.0.2 - 2026-12-24 (stable)
+- Fixed: images in hints and in the feedback are shown to the student, and they are moved and deleted with the question.
+
 ## 1.0.1 - 2026-12-24 (stable)
 - ControlLab questions exported to Moodle XML can be imported again (the combined feedback broke the import).
 - Hints are saved, and the edit form shows the saved feedback and hints again.
