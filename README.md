@@ -1,5 +1,7 @@
 # moodle-qtype_controllab
 
+**Website:** [ControlLab on CodeLab Edu](https://codelabedu.com/control-systems-pid-lab-moodle) · [playground](https://codelabedu.com/play-controllab) · [free question packs](https://codelabedu.com/packs)
+
 Question type of the ControlLab family (control systems simulator for Moodle). The student builds, completes
 or tunes a control system; the server simulates it and grades the response by weighted checks. Requires `filter_controllab`.
 
