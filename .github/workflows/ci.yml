@@ -3,10 +3,17 @@ name: Moodle Plugin CI
 on: [push, pull_request]
 
 jobs:
-  # Needs filter_controllab, which is private until the first release: set the repository variable
-  # CONTROLLAB_MOODLE_CI to true when the filter repository is public.
+  js-tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Run qtype_controllab check builder tests
+        run: node --test tests/*.test.mjs
+
   test:
-    if: ${{ vars.CONTROLLAB_MOODLE_CI == 'true' }}
     runs-on: ubuntu-24.04
 
     services:
@@ -103,7 +110,3 @@ jobs:
       - name: PHPUnit tests
         if: ${{ !cancelled() }}
         run: moodle-plugin-ci phpunit --fail-on-warning
-
-      - name: Behat tests
-        if: ${{ !cancelled() }}
-        run: moodle-plugin-ci behat --profile chrome

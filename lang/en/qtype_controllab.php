@@ -25,6 +25,14 @@
 defined('MOODLE_INTERNAL') || die();
 
 $string['blocks_used'] = 'Blocks in the model: {$a}.';
+$string['builder_addcheck'] = 'Add check';
+$string['builder_checktype'] = 'Check type';
+$string['builder_label'] = 'Label (optional)';
+$string['builder_nochecks'] = 'No checks yet. Choose a check type above and click Add check.';
+$string['builder_remove'] = 'Remove';
+$string['builder_testchecks'] = 'Test checks';
+$string['builder_title'] = 'Visual model editor and check builder';
+$string['builder_weight'] = 'Weight';
 $string['check_characteristic'] = 'Transducer characteristic';
 $string['check_classify'] = 'System classification';
 $string['check_fail'] = 'Failed';

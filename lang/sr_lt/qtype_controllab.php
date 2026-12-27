@@ -25,6 +25,14 @@
 defined('MOODLE_INTERNAL') || die();
 
 $string['blocks_used'] = 'Blokova u modelu: {$a}.';
+$string['builder_addcheck'] = 'Dodaj proveru';
+$string['builder_checktype'] = 'Tip provere';
+$string['builder_label'] = 'Naziv (opciono)';
+$string['builder_nochecks'] = 'Još nema provera. Izaberite tip provere iznad i kliknite Dodaj proveru.';
+$string['builder_remove'] = 'Ukloni';
+$string['builder_testchecks'] = 'Testiraj provere';
+$string['builder_title'] = 'Vizuelni uređivač modela i provera';
+$string['builder_weight'] = 'Težina';
 $string['check_characteristic'] = 'Karakteristika pretvarača';
 $string['check_classify'] = 'Klasifikacija sistema';
 $string['check_fail'] = 'Nije prošlo';

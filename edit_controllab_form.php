@@ -39,7 +39,20 @@ class qtype_controllab_edit_form extends question_edit_form {
      * @param MoodleQuickForm $mform
      */
     protected function definition_inner($mform) {
+        global $PAGE;
         $mform->addElement('header', 'controllabheader', get_string('controllabheader', 'qtype_controllab'));
+        $mform->setExpanded('controllabheader');
+        $mform->addElement(
+            'static',
+            'controllabbuilder',
+            '',
+            html_writer::div('', 'qtype-controllab-builder-host', ['id' => 'qtype-controllab-builder'])
+        );
+        $PAGE->requires->js_call_amd('qtype_controllab/edit', 'init', [[
+            'containerId' => 'qtype-controllab-builder',
+            'startId' => 'id_startprogram',
+            'checksId' => 'id_checks',
+        ]]);
         $mform->addElement(
             'textarea',
             'startprogram',

@@ -22,9 +22,7 @@
  * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
  */
 
-import {Workspace} from 'filter_controllab/ui/workspace';
 import {load} from 'filter_controllab/ui/langload';
-import {validate} from 'filter_controllab/engine/model';
 
 const EMPTY_MODEL = {
     schema: 'controllab-v1', meta: {dtMs: 10, durationMs: 10000}, plant: {type: 'integrator', gain: '1'}, blocks: [], links: [],
@@ -34,9 +32,10 @@ const EMPTY_MODEL = {
  * Parse a program JSON string; null when empty or invalid.
  *
  * @param {string} text JSON text
+ * @param {Function} validate model validator
  * @returns {(object|null)}
  */
-function parseProgram(text) {
+function parseProgram(text, validate) {
     if (!text) {
         return null;
     }
@@ -59,14 +58,20 @@ export async function init(config) {
     if (!container || !input) {
         return;
     }
-    await load();
-    const startProgram = parseProgram(config.startProgram) || EMPTY_MODEL;
-    const program = parseProgram(input.value) || startProgram;
+    const [, {Workspace}, {validate}] = await Promise.all([
+        load(),
+        import('filter_controllab/ui/workspace-lazy'),
+        import('filter_controllab/engine/model-lazy'),
+    ]);
+    const startProgram = parseProgram(config.startProgram, validate) || EMPTY_MODEL;
+    const program = parseProgram(input.value, validate) || startProgram;
     const workspace = new Workspace(container, {
         program,
         originalProgram: startProgram,
         showPresets: false,
         showAnalyzer: Boolean(config.monitor),
+        showReport: false,
+        showClassLive: false,
         mode: config.readOnly ? 'readonly' : undefined,
     });
     if (!config.readOnly) {

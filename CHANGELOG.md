@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.0 - 2026-12-28
+- Added a visual starting-model editor and Test Builder (`edit.js`, `edit-lazy.js`, `checks-lazy.js`, `builder.mustache`) in the question editing form supporting all 9 check types with instant local Q16 check testing.
+- Quiz attempts now hide the Lab Report and Class Live buttons and load `filter_controllab` workspace and model modules lazily.
+- Added Node unit tests for the check builder (`tests/checks.test.mjs`), enabled CI without repository-variable gating, and updated dependency to `filter_controllab` 1.1.0 (`2026122800`).
+
 ## 1.0.2 - 2026-12-24 (stable)
 - Fixed: images in hints and in the feedback are shown to the student, and they are moved and deleted with the question.
 

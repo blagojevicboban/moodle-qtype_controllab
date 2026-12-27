@@ -1,0 +1,72 @@
+{{!
+    This file is part of Moodle - http://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    Moodle is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU General Public License for more details.
+
+    You should have received a copy of the GNU General Public License
+    along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
+}}
+{{!
+    @template qtype_controllab/builder
+
+    Visual starting model editor and Test Builder for the ControlLab question editing form.
+
+    Context variables required for this template:
+    * types - array of {value, label} check type options
+
+    Example context (json):
+    {
+        "types": [
+            {"value": "topology", "label": "Block diagram topology"},
+            {"value": "step_response", "label": "Step response"}
+        ]
+    }
+}}
+<div class="qtype-controllab-builder border rounded p-3 mb-3">
+    <p class="font-weight-bold fw-bold mb-2">{{#str}} builder_title, qtype_controllab {{/str}}</p>
+    <div class="qtype-controllab-workspace-mount mb-3" data-region="workspace"></div>
+    <div class="qtype-controllab-checks-panel border-top pt-2">
+        <div class="d-flex flex-wrap align-items-end mb-2" style="gap: 0.5rem;">
+            <div>
+                <label class="small mb-1 d-block" for="qtype-controllab-type">
+                    {{#str}} builder_checktype, qtype_controllab {{/str}}
+                </label>
+                <select id="qtype-controllab-type" class="custom-select custom-select-sm form-select form-select-sm"
+                        data-region="checktype">
+                    {{#types}}
+                    <option value="{{value}}">{{label}}</option>
+                    {{/types}}
+                </select>
+            </div>
+            <div>
+                <label class="small mb-1 d-block" for="qtype-controllab-label">
+                    {{#str}} builder_label, qtype_controllab {{/str}}
+                </label>
+                <input id="qtype-controllab-label" type="text" class="form-control form-control-sm" data-region="checklabel">
+            </div>
+            <div>
+                <label class="small mb-1 d-block" for="qtype-controllab-weight">
+                    {{#str}} builder_weight, qtype_controllab {{/str}}
+                </label>
+                <input id="qtype-controllab-weight" type="number" min="1" max="100" value="1"
+                       class="form-control form-control-sm" data-region="checkweight">
+            </div>
+            <button type="button" class="btn btn-sm btn-outline-primary" data-action="addcheck">
+                {{#str}} builder_addcheck, qtype_controllab {{/str}}
+            </button>
+            <button type="button" class="btn btn-sm btn-outline-success" data-action="testchecks">
+                {{#str}} builder_testchecks, qtype_controllab {{/str}}
+            </button>
+        </div>
+        <div class="qtype-controllab-check-list mb-2" data-region="checklist"></div>
+        <div class="qtype-controllab-test-results" data-region="testresults" role="status" aria-live="polite"></div>
+    </div>
+</div>
