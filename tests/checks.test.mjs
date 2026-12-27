@@ -25,17 +25,31 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {CHECK_TYPES, makeCheckTemplate, evaluateCheck} from '../amd/src/checks-lazy.js';
 
-const parseQ = (v) => Math.trunc(Number(v) * 65536);
+const parseQ = (v) => (typeof v === 'string' ? Math.trunc(Number(v) * 65536) : null);
 
 const stubEngines = {
     parseQ,
+    ONE: 65536,
+    subq: (a, b) => a - b,
+    mulq: (a, b) => a * b / 65536,
+    divq: (a, b) => a * 65536 / b,
+    SENSOR_CATALOG: {linear: {min: '0', max: '100'}},
+    evalSensor: (sensor, x) => x,
+    endpoint: (text) => {
+        const [id, port] = text.split('.');
+        return {id, port: Number(port || 0)};
+    },
     analyzeTopology: (p) => ({
         closedLoop: Boolean(p._closed),
         negativeFeedback: Boolean(p._neg),
+        hasSourceToPlant: true,
     }),
-    checkWiring: (p) => (p._wireOk ? {ok: true, issues: []} : {ok: false, issues: ['open_loop']}),
+    checkWiring: (w) => (w.ok ? {ok: true, issues: []} : {ok: false, issues: ['open_loop']}),
     simulate: (p) => ({
         metrics: {
+            saturated: Boolean(p._saturated),
+            maxAbsY: parseQ('95'),
+            tailBand: parseQ(p._tail ?? '1'),
             overshootPct: parseQ(p._overshoot ?? '10'),
             steadyStateError: parseQ(p._sse ?? '1'),
             iae: parseQ('50'),
@@ -70,7 +84,7 @@ test('makeCheckTemplate generates valid defaults for all 9 check types', () => {
         assert.equal(chk.weight, 2);
         assert.equal(chk.label, 'Check ' + type);
     }
-    assert.equal(makeCheckTemplate('classify', '', 1, prog).loop, 'open');
+    assert.equal(makeCheckTemplate('classify', '', 1, prog).expected.loop, 'open');
     assert.equal(makeCheckTemplate('fault_id', '', 1, prog).expectedFault, 'drift');
     assert.equal(makeCheckTemplate('servo_target', '', 1, prog).target, '120');
     assert.equal(makeCheckTemplate('wiring', '', 1, prog).standard, '0-10V');
@@ -80,18 +94,21 @@ test('evaluateCheck evaluates topology, classify, wiring, fault_id and character
     const prog = {
         _closed: true,
         _neg: true,
-        _wireOk: true,
-        blocks: [{id: 'pid', type: 'pid'}],
+        blocks: [{id: 'pid', type: 'pid'}, {id: 'sum', type: 'sum'}, {id: 'pv', type: 'sensor'}],
         classification: {loop: 'closed', domain: 'analog', signal: 'continuous'},
-        wiring: {standard: '4-20mA'},
-        sensorbench: {faultGuess: 'offset', replaced: true, samples: [1, 2, 3, 4], selectedKind: 'pt100'},
+        links: [['sum', 'pid'], ['plant', 'sum.2']],
+        wiring: {standard: '4-20mA', ok: true},
+        sensorbench: {
+            faultGuess: 'offset', replaced: true, selectedKind: 'linear',
+            samples: ['0', '30', '60', '100'].map((x) => ({x, y: x})),
+        },
     };
     assert.equal(evaluateCheck({type: 'topology', closedLoop: true, negativeFeedback: true}, prog, stubEngines).passed, true);
     assert.equal(evaluateCheck({type: 'topology', requiredTypes: ['fuzzy']}, prog, stubEngines).passed, false);
-    assert.equal(evaluateCheck({type: 'classify', loop: 'closed', domain: 'analog'}, prog, stubEngines).passed, true);
+    assert.equal(evaluateCheck({type: 'classify', expected: {loop: 'closed', domain: 'analog'}}, prog, stubEngines).passed, true);
     assert.equal(evaluateCheck({type: 'wiring', standard: '4-20mA'}, prog, stubEngines).passed, true);
     assert.equal(evaluateCheck({type: 'fault_id', expectedFault: 'offset', requireReplaced: true}, prog, stubEngines).passed, true);
-    assert.equal(evaluateCheck({type: 'characteristic', minPoints: 4, expectedKind: 'pt100'}, prog, stubEngines).passed, true);
+    assert.equal(evaluateCheck({type: 'characteristic', minPoints: 4, minSpanPct: 90}, prog, stubEngines).passed, true);
 });
 
 test('evaluateCheck evaluates step_response, stable and servo_target', () => {
@@ -102,4 +119,29 @@ test('evaluateCheck evaluates step_response, stable and servo_target', () => {
     assert.equal(evaluateCheck({type: 'stable', maxAbs: '100'}, prog, stubEngines).passed, true);
     assert.equal(evaluateCheck({type: 'servo_target', target: '90', window: '2', atMs: 4500}, prog, stubEngines).passed, true);
     assert.equal(evaluateCheck({type: 'servo_target', target: '50', window: '2', atMs: 4500}, prog, stubEngines).passed, false);
+});
+
+test('evaluateCheck applies the same rules as the server', () => {
+    const reason = (check, prog, template) => evaluateCheck(check, prog, stubEngines, template).reason;
+    const prog = {
+        blocks: [{id: 'pid', type: 'pid', kp: '2', x: 5}, {id: 'sum', type: 'sum'}, {id: 'pv', type: 'sensor'}],
+        links: [['sum', 'pid'], ['plant', 'sum.2']],
+        sensorbench: {samples: [{x: '0', y: '0'}, {x: '10', y: '10'}, {x: '20', y: '29'}]},
+    };
+    const template = {...prog, constraints: {locked: ['pid']}, blocks: [{id: 'pid', type: 'pid', kp: '2', x: 90}]};
+    const changed = {...template, blocks: [{id: 'pid', type: 'pid', kp: '3'}]};
+    assert.equal(reason({type: 'tune', maxOvershootPct: '20'}, prog, template), '');
+    assert.equal(reason({type: 'tune', maxOvershootPct: '20'}, prog, changed), 'lockedIntact');
+    assert.equal(reason({type: 'topology', connectedToPlant: true}, prog, changed), 'lockedIntact');
+    assert.equal(reason({type: 'topology', requiredLinks: [['plant', '@sum.2'], ['@sum', 'pid']]}, prog), '');
+    assert.equal(reason({type: 'topology', requiredLinks: [['plant', '@sum.1']]}, prog), 'requiredLinks');
+    assert.equal(reason({type: 'topology', requiredTypes: [{type: 'pid', max: 0}]}, prog), 'requiredTypes');
+    assert.equal(reason({type: 'characteristic', tolerance: '10'}, prog), '');
+    assert.equal(reason({type: 'characteristic', tolerance: '1'}, prog), 'tolerance');
+    assert.equal(reason({type: 'characteristic', tolerance: '10', minSpanPct: 50}, prog), 'minSpanPct');
+    assert.equal(reason({type: 'wiring'}, prog), 'wiring');
+    assert.equal(reason({type: 'classify', loop: 'closed'}, prog), 'expected');
+    assert.equal(reason({type: 'stable', maxTailBand: '2'}, {...prog, _tail: '4'}), 'maxTailBand');
+    assert.equal(reason({type: 'step_response', maxIae: '100'}, {...prog, _saturated: true}), 'saturated');
+    assert.equal(reason({type: 'stable', maxAbs: 100}, prog), 'maxAbs');
 });

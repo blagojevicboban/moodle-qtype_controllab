@@ -72,10 +72,11 @@ export async function init(config) {
     const [
         ,
         {Workspace},
-        {analyzeTopology, validate},
+        {analyzeTopology, endpoint, validate},
         {simulate},
-        {parseQ},
+        {parseQ, subq, mulq, divq, ONE},
         {checkWiring},
+        {evalSensor, SENSOR_CATALOG},
         typeLabels,
         noChecksText,
         removeText,
@@ -89,6 +90,7 @@ export async function init(config) {
         import('filter_controllab/engine/sim-lazy'),
         import('filter_controllab/engine/fixed-lazy'),
         import('filter_controllab/engine/wiringcheck-lazy'),
+        import('filter_controllab/engine/sensors-lazy'),
         Promise.all(CHECK_TYPES.map((type) => getString('check_' + type, 'qtype_controllab'))),
         getString('builder_nochecks', 'qtype_controllab'),
         getString('builder_remove', 'qtype_controllab'),
@@ -97,7 +99,9 @@ export async function init(config) {
         getString('error_checks', 'qtype_controllab', 'JSON'),
     ]);
 
-    const engines = {analyzeTopology, simulate, parseQ, checkWiring};
+    const engines = {
+        analyzeTopology, endpoint, simulate, checkWiring, evalSensor, SENSOR_CATALOG, parseQ, subq, mulq, divq, ONE,
+    };
     const labelByType = Object.fromEntries(CHECK_TYPES.map((type, i) => [type, typeLabels[i]]));
     const types = CHECK_TYPES.map((value, i) => ({value, label: typeLabels[i]}));
 
@@ -111,17 +115,16 @@ export async function init(config) {
     const listEl = host.querySelector('[data-region="checklist"]');
     const resEl = host.querySelector('[data-region="testresults"]');
 
-    let initial = null;
-    if (startInput.value.trim()) {
+    const readStart = () => {
         try {
             const parsed = JSON.parse(startInput.value);
-            if (validate(parsed) === null) {
-                initial = parsed;
-            }
+            return validate(parsed) === null ? parsed : null;
         } catch (e) {
-            initial = null;
+            return null;
         }
-    }
+    };
+    const initial = readStart();
+    const keepText = !initial && startInput.value.trim() !== '';
 
     const workspace = new Workspace(mountEl, {
         program: initial,
@@ -131,16 +134,23 @@ export async function init(config) {
         showReport: false,
         showClassLive: false,
     });
+    await workspace.ready;
     workspace.changeCallback = () => {
         const cur = workspace.getProgram();
         if (cur) {
             startInput.value = JSON.stringify(cur, null, 2);
         }
     };
-    await workspace.ready;
-    if (!startInput.value.trim() && workspace.getProgram()) {
-        startInput.value = JSON.stringify(workspace.getProgram(), null, 2);
+    // A text that is not a valid model stays for the teacher to correct, until the diagram is edited.
+    if (!keepText) {
+        workspace.changeCallback();
     }
+    startInput.addEventListener('change', () => {
+        const typed = readStart();
+        if (typed) {
+            workspace.load(typed);
+        }
+    });
 
     const renderList = () => {
         if (isBroken(checksInput.value)) {

@@ -1,7 +1,8 @@
 # Changelog
 
 ## 1.1.0 - 2026-12-28
-- Added a visual starting-model editor and Test Builder (`edit.js`, `edit-lazy.js`, `checks-lazy.js`, `builder.mustache`) in the question editing form supporting all 9 check types with instant local Q16 check testing.
+- Added a visual starting-model editor and Test Builder (`edit.js`, `edit-lazy.js`, `checks-lazy.js`, `builder.mustache`) in the question editing form supporting all 9 check types with instant local Q16 check testing by the same rules as the server-side verifier.
+- The builder follows a model typed into the JSON field and never overwrites a text that is not a valid model.
 - Quiz attempts now hide the Lab Report and Class Live buttons and load `filter_controllab` workspace and model modules lazily.
 - Added Node unit tests for the check builder (`tests/checks.test.mjs`), enabled CI without repository-variable gating, and updated dependency to `filter_controllab` 1.1.0 (`2026122800`).
 

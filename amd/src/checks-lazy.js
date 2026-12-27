@@ -14,7 +14,9 @@
 // along with Moodle.  If not, see <http://www.gnu.org/licenses/>.
 
 /**
- * Pure check template factory and local check evaluator for qtype_controllab's visual Test Builder.
+ * Default checks and the local evaluator of the visual Test Builder of qtype_controllab.
+ *
+ * The rules are the same as in classes/local/verifier.php, which grades the attempts: change both together.
  *
  * @module     qtype_controllab/checks-lazy
  * @copyright  2026 Boban Blagojević
@@ -26,14 +28,24 @@ export const CHECK_TYPES = [
     'characteristic', 'fault_id', 'servo_target', 'wiring',
 ];
 
+const ENDPOINT = /^(@)?([A-Za-z][A-Za-z0-9_]*)(?:\.([1-4]))?$/;
+
+/** Decimal-string (Q16) fields of the checks. */
+const Q_KEYS = [
+    'maxOvershootPct', 'maxSteadyStateError', 'maxIae', 'minFinalY', 'maxFinalY', 'maxControl',
+    'maxAbs', 'maxTailBand', 'tolerance', 'target', 'window', 'maxOscillation',
+];
+
 const TEMPLATE_DEFAULTS = {
     topology: () => ({closedLoop: true, negativeFeedback: true}),
     classify: (program) => {
         const cls = program?.classification || {};
         return {
-            loop: cls.loop || 'closed',
-            domain: cls.domain || 'analog',
-            signal: cls.signal || 'continuous',
+            expected: {
+                loop: cls.loop || 'closed',
+                domain: cls.domain || 'analog',
+                signal: cls.signal || 'continuous',
+            },
         };
     },
     'step_response': () => ({maxOvershootPct: '20', maxSteadyStateError: '5'}),
@@ -41,7 +53,7 @@ const TEMPLATE_DEFAULTS = {
     stable: () => ({maxAbs: '1000', maxTailBand: '5'}),
     characteristic: () => ({minPoints: 4, tolerance: '1'}),
     'fault_id': (program) => {
-        const sensor = program?.blocks?.find((b) => b.type === 'sensor');
+        const sensor = findSensor(program);
         const fault = sensor?.fault?.type && sensor.fault.type !== 'none' ? sensor.fault.type : 'offset';
         return {expectedFault: fault, requireReplaced: true};
     },
@@ -56,6 +68,27 @@ const TEMPLATE_DEFAULTS = {
     },
     wiring: (program) => ({standard: program?.wiring?.standard || '4-20mA'}),
 };
+
+/**
+ * Is the key given in the check?
+ *
+ * @param {object} check
+ * @param {string} key
+ * @returns {boolean}
+ */
+function has(check, key) {
+    return Object.prototype.hasOwnProperty.call(check, key);
+}
+
+/**
+ * The first sensor block of a model.
+ *
+ * @param {(object|null)} model
+ * @returns {(object|null)}
+ */
+function findSensor(model) {
+    return (model?.blocks || []).find((b) => b.type === 'sensor') || null;
+}
 
 /**
  * Build a valid default check definition for the given type, using hints from the current model when present.
@@ -76,176 +109,318 @@ export function makeCheckTemplate(type, label, weight, program = null) {
 }
 
 /**
- * Evaluate a topology check against a model.
+ * Text of a node without the layout coordinates, for a comparison.
+ *
+ * @param {object} node block or plant
+ * @returns {string}
+ */
+function nodeText(node) {
+    return JSON.stringify(Object.keys(node).filter((key) => key !== 'x' && key !== 'y').sort().map((key) => [key, node[key]]));
+}
+
+/**
+ * Is every locked block of the starting model unchanged?
+ *
+ * @param {object} program
+ * @param {object} template
+ * @returns {boolean}
+ */
+function lockedIntact(program, template) {
+    return (template.constraints?.locked || []).every((id) => {
+        if (id === 'plant') {
+            return nodeText(template.plant || {}) === nodeText(program.plant);
+        }
+        const before = (template.blocks || []).find((b) => b.id === id);
+        const after = program.blocks.find((b) => b.id === id);
+        return !before || (Boolean(after) && nodeText(before) === nodeText(after));
+    });
+}
+
+/**
+ * Does the check ask for unchanged locked blocks and are they changed?
+ *
+ * @param {object} check
+ * @param {object} program
+ * @param {object} template
+ * @returns {boolean}
+ */
+function locksBroken(check, program, template) {
+    const wanted = check.lockedIntact ?? (template.constraints?.locked || []).length > 0;
+    return wanted && !lockedIntact(program, template);
+}
+
+/**
+ * Does one entry of requiredTypes hold?
+ *
+ * @param {object} program
+ * @param {(string|object)} req type name or {type, min, max}
+ * @returns {boolean}
+ */
+function typeHolds(program, req) {
+    const {type, min, max} = typeof req === 'string' ? {type: req} : req;
+    const count = program.blocks.filter((b) => b.type === type).length;
+    return count >= (min ?? 1) && (max === undefined || max === null || count <= max);
+}
+
+/**
+ * Does an endpoint match the "id", "id.port", "@type" or "@type.port" spec?
+ *
+ * @param {object} program
+ * @param {string} text endpoint of a link
+ * @param {string} spec
+ * @param {object} engines
+ * @returns {boolean}
+ */
+function endpointMatches(program, text, spec, engines) {
+    const m = ENDPOINT.exec(spec);
+    if (!m) {
+        return false;
+    }
+    const {id, port} = engines.endpoint(text);
+    const name = m[1] ? program.blocks.find((b) => b.id === id)?.type : id;
+    return name === m[2] && (!m[3] || port === Number(m[3]));
+}
+
+/**
+ * Evaluate a topology check; returns the failed criterion or ''.
  *
  * @param {object} check
  * @param {object} program
  * @param {object} engines
- * @returns {{passed: boolean, reason: string}}
+ * @param {object} template
+ * @returns {string}
  */
-function evalTopology(check, program, engines) {
+function evalTopology(check, program, engines, template) {
     const topo = engines.analyzeTopology(program);
-    if (check.closedLoop !== undefined && topo.closedLoop !== Boolean(check.closedLoop)) {
-        return {passed: false, reason: 'closedLoop'};
+    const flags = {closedLoop: 'closedLoop', negativeFeedback: 'negativeFeedback', connectedToPlant: 'hasSourceToPlant'};
+    const flag = Object.keys(flags).find((key) => has(check, key) && topo[flags[key]] !== check[key]);
+    if (flag) {
+        return flag;
     }
-    if (check.negativeFeedback !== undefined && topo.negativeFeedback !== Boolean(check.negativeFeedback)) {
-        return {passed: false, reason: 'negativeFeedback'};
+    if (locksBroken(check, program, template)) {
+        return 'lockedIntact';
     }
-    if (Array.isArray(check.requiredTypes)) {
-        const present = new Set((program.blocks || []).map((b) => b.type));
-        for (const req of check.requiredTypes) {
-            if (!present.has(req)) {
-                return {passed: false, reason: 'missing ' + req};
-            }
-        }
+    if ((check.requiredTypes || []).some((req) => !typeHolds(program, req))) {
+        return 'requiredTypes';
     }
-    return {passed: true, reason: ''};
+    const missing = (check.requiredLinks || []).some(([from, to]) => !program.links.some((link) =>
+        endpointMatches(program, link[0], from, engines) && endpointMatches(program, link[1], to, engines)));
+    return missing ? 'requiredLinks' : '';
 }
 
 /**
- * Evaluate a classification check.
+ * Evaluate a classification check; returns the failed criterion or ''.
  *
  * @param {object} check
  * @param {object} program
- * @returns {{passed: boolean, reason: string}}
+ * @returns {string}
  */
 function evalClassify(check, program) {
-    const cls = program.classification || {};
-    for (const k of ['loop', 'domain', 'signal']) {
-        if (check[k] !== undefined && cls[k] !== check[k]) {
-            return {passed: false, reason: k};
-        }
+    if (!check.expected || typeof check.expected !== 'object') {
+        return 'expected';
     }
-    return {passed: true, reason: ''};
+    const cls = program.classification || {};
+    return Object.keys(check.expected).find((key) => cls[key] !== check.expected[key]) || '';
 }
 
 /**
- * Evaluate a measuring-chain wiring check.
+ * Evaluate a measuring-chain wiring check; returns the problems or ''.
  *
  * @param {object} check
  * @param {object} program
  * @param {object} engines
- * @returns {{passed: boolean, reason: string}}
+ * @returns {string}
  */
 function evalWiring(check, program, engines) {
-    const res = engines.checkWiring(program);
-    if (check.standard && program.wiring?.standard !== check.standard) {
-        return {passed: false, reason: 'standard'};
+    if (!program.wiring) {
+        return 'wiring';
     }
-    return res.ok ? {passed: true, reason: ''} : {passed: false, reason: (res.issues || []).join(', ') || 'wiring'};
+    const standard = check.standard ?? program.wiring.standard;
+    return engines.checkWiring({...program.wiring, standard}).issues.join(', ');
 }
 
 /**
- * Evaluate a fault_id check.
+ * Evaluate a fault_id check; returns the failed criterion or ''.
  *
  * @param {object} check
  * @param {object} program
- * @returns {{passed: boolean, reason: string}}
+ * @returns {string}
  */
 function evalFaultId(check, program) {
-    const sb = program.sensorbench || {};
-    if (sb.faultGuess !== check.expectedFault) {
-        return {passed: false, reason: 'faultGuess'};
+    const bench = program.sensorbench || {};
+    if (bench.faultGuess !== check.expectedFault) {
+        return 'expectedFault';
     }
-    if (check.requireReplaced && !sb.replaced) {
-        return {passed: false, reason: 'replaced'};
-    }
-    return {passed: true, reason: ''};
+    const fault = findSensor(program)?.fault?.type ?? 'none';
+    return check.requireReplaced && (!bench.replaced || fault !== 'none') ? 'requireReplaced' : '';
 }
 
 /**
- * Evaluate a transducer characteristic check.
- *
- * @param {object} check
- * @param {object} program
- * @returns {{passed: boolean, reason: string}}
- */
-function evalCharacteristic(check, program) {
-    const pts = program.sensorbench?.samples || [];
-    if (check.minPoints && pts.length < check.minPoints) {
-        return {passed: false, reason: 'minPoints'};
-    }
-    if (check.expectedKind && program.sensorbench?.selectedKind !== check.expectedKind) {
-        return {passed: false, reason: 'expectedKind'};
-    }
-    return {passed: true, reason: ''};
-}
-
-/**
- * Evaluate a step_response or tune check against a simulation result.
+ * Compare the recorded points with the characteristic of the sensor; returns the failed criterion or ''.
  *
  * @param {object} check
  * @param {object} program
  * @param {object} engines
- * @returns {{passed: boolean, reason: string}}
+ * @param {object} template
+ * @returns {string}
  */
-function evalStepMetrics(check, program, engines) {
+function evalSamples(check, program, engines, template) {
+    const samples = program.sensorbench?.samples || [];
+    if (samples.length < (check.minPoints ?? 3)) {
+        return 'minPoints';
+    }
+    const sensor = findSensor(template) || findSensor(program);
+    if (!sensor) {
+        return 'sensor';
+    }
+    const {parseQ, subq, mulq, divq, ONE} = engines;
+    const tolerance = parseQ(check.tolerance ?? '0.2');
+    const wrong = samples.some((s, i) =>
+        Math.abs(subq(parseQ(s.y), engines.evalSensor(sensor, parseQ(s.x), s.dir ?? 'up', i))) > tolerance);
+    if (wrong) {
+        return 'tolerance';
+    }
+    if (check.minSpanPct > 0) {
+        const xs = samples.map((s) => parseQ(s.x));
+        const spec = engines.SENSOR_CATALOG[sensor.kind ?? 'linear'] || engines.SENSOR_CATALOG.linear;
+        const full = subq(parseQ(spec.max), parseQ(spec.min));
+        if (subq(Math.max(...xs), Math.min(...xs)) < divq(mulq(full, check.minSpanPct * ONE), 100 * ONE)) {
+            return 'minSpanPct';
+        }
+    }
+    return '';
+}
+
+/**
+ * Evaluate a transducer characteristic check; returns the failed criterion or ''.
+ *
+ * @param {object} check
+ * @param {object} program
+ * @param {object} engines
+ * @param {object} template
+ * @returns {string}
+ */
+function evalCharacteristic(check, program, engines, template) {
+    const bench = program.sensorbench || {};
+    if (check.expectedKind && bench.selectedKind !== check.expectedKind) {
+        return 'expectedKind';
+    }
+    const {parseQ, subq} = engines;
+    const fields = {checkSensitivity: 'sensitivity', checkHysteresis: 'hysteresis'};
+    const failed = Object.keys(fields).find((key) => {
+        if (!check[key]) {
+            return false;
+        }
+        const got = parseQ(bench[fields[key]]);
+        return got === null || Math.abs(subq(got, parseQ(check[key].expected))) > parseQ(check[key].tolerance);
+    });
+    if (failed) {
+        return failed;
+    }
+    const wantsSamples = ['minPoints', 'tolerance', 'minSpanPct'].some((key) => has(check, key));
+    const wantsOther = check.expectedKind || check.checkSensitivity || check.checkHysteresis;
+    return wantsSamples || !wantsOther ? evalSamples(check, program, engines, template) : '';
+}
+
+/**
+ * Evaluate step_response thresholds against a simulation; returns the failed criterion or ''.
+ *
+ * @param {object} check
+ * @param {object} program
+ * @param {object} engines
+ * @returns {string}
+ */
+function evalStepResponse(check, program, engines) {
     const {metrics} = engines.simulate(program);
-    const {parseQ} = engines;
-    const maxQ = [
-        ['maxOvershootPct', metrics.overshootPct],
-        ['maxSteadyStateError', metrics.steadyStateError],
-        ['maxIae', metrics.iae],
-        ['maxControl', metrics.maxAbsU],
-    ];
-    for (const [key, actual] of maxQ) {
-        if (check[key] !== undefined && actual > parseQ(check[key])) {
-            return {passed: false, reason: key};
-        }
+    if (metrics.saturated) {
+        return 'saturated';
     }
-    if (check.minFinalY !== undefined && metrics.finalY < parseQ(check.minFinalY)) {
-        return {passed: false, reason: 'minFinalY'};
+    const highest = {
+        maxOvershootPct: metrics.overshootPct,
+        maxSteadyStateError: metrics.steadyStateError,
+        maxIae: metrics.iae,
+        maxFinalY: metrics.finalY,
+        maxControl: metrics.maxAbsU,
+    };
+    const over = Object.keys(highest).find((key) => has(check, key) && highest[key] > engines.parseQ(check[key]));
+    if (over) {
+        return over;
     }
-    if (check.maxFinalY !== undefined && metrics.finalY > parseQ(check.maxFinalY)) {
-        return {passed: false, reason: 'maxFinalY'};
+    if (has(check, 'minFinalY') && metrics.finalY < engines.parseQ(check.minFinalY)) {
+        return 'minFinalY';
     }
-    const maxMs = [
-        ['maxRiseTimeMs', metrics.riseTimeMs],
-        ['maxSettling2Ms', metrics.settling2Ms],
-        ['maxSettling5Ms', metrics.settling5Ms],
-    ];
-    for (const [key, actual] of maxMs) {
-        if (check[key] !== undefined && (actual === null || actual > check[key])) {
-            return {passed: false, reason: key};
-        }
-    }
-    return {passed: true, reason: ''};
+    const times = {
+        maxRiseTimeMs: metrics.riseTimeMs,
+        maxSettling2Ms: metrics.settling2Ms,
+        maxSettling5Ms: metrics.settling5Ms,
+    };
+    return Object.keys(times).find((key) => has(check, key) && (times[key] === null || times[key] > check[key])) || '';
 }
 
 /**
- * Evaluate a stability check.
+ * Evaluate a tune check: the thresholds of step_response with unchanged locked blocks.
  *
  * @param {object} check
  * @param {object} program
  * @param {object} engines
- * @returns {{passed: boolean, reason: string}}
+ * @param {object} template
+ * @returns {string}
+ */
+function evalTune(check, program, engines, template) {
+    return lockedIntact(program, template) ? evalStepResponse(check, program, engines) : 'lockedIntact';
+}
+
+/**
+ * Evaluate a stability check; returns the failed criterion or ''.
+ *
+ * @param {object} check
+ * @param {object} program
+ * @param {object} engines
+ * @returns {string}
  */
 function evalStable(check, program, engines) {
-    const sim = engines.simulate(program);
-    const maxAbs = check.maxAbs !== undefined ? engines.parseQ(check.maxAbs) : null;
-    if (maxAbs !== null && sim.samples.some((s) => Math.abs(s.y) > maxAbs)) {
-        return {passed: false, reason: 'maxAbs'};
+    const {metrics} = engines.simulate(program);
+    if (metrics.saturated) {
+        return 'saturated';
     }
-    return {passed: true, reason: ''};
+    if (metrics.maxAbsY > engines.parseQ(check.maxAbs ?? '10000')) {
+        return 'maxAbs';
+    }
+    return metrics.tailBand > engines.parseQ(check.maxTailBand ?? '2') ? 'maxTailBand' : '';
 }
 
 /**
- * Evaluate a servo_target check.
+ * Evaluate a servo_target check; returns the failed criterion or ''.
  *
  * @param {object} check
  * @param {object} program
  * @param {object} engines
- * @returns {{passed: boolean, reason: string}}
+ * @param {object} template
+ * @returns {string}
  */
-function evalServoTarget(check, program, engines) {
-    const sim = engines.simulate(program);
-    const target = engines.parseQ(check.target);
-    const win = engines.parseQ(check.window);
-    const tail = sim.samples.filter((s) => s.tMs >= check.atMs);
-    if (!tail.length || tail.some((s) => Math.abs(s.y - target) > win)) {
-        return {passed: false, reason: 'window'};
+function evalServoTarget(check, program, engines, template) {
+    const {parseQ, subq} = engines;
+    const {metrics, samples} = engines.simulate(program);
+    if (metrics.saturated) {
+        return 'saturated';
     }
-    return {passed: true, reason: ''};
+    if (locksBroken(check, program, template)) {
+        return 'lockedIntact';
+    }
+    if (has(check, 'maxOvershootPct') && metrics.overshootPct > parseQ(check.maxOvershootPct)) {
+        return 'maxOvershootPct';
+    }
+    const target = parseQ(check.target);
+    const win = parseQ(check.window);
+    const tail = samples.filter((s) => s.tMs >= check.atMs).map((s) => s.y);
+    if (!tail.length) {
+        return 'atMs';
+    }
+    if (tail.some((y) => Math.abs(subq(y, target)) > win)) {
+        return 'window';
+    }
+    const swing = subq(tail.reduce((a, b) => Math.max(a, b)), tail.reduce((a, b) => Math.min(a, b)));
+    return has(check, 'maxOscillation') && swing > parseQ(check.maxOscillation) ? 'maxOscillation' : '';
 }
 
 const EVALUATORS = {
@@ -254,8 +429,8 @@ const EVALUATORS = {
     wiring: evalWiring,
     'fault_id': evalFaultId,
     characteristic: evalCharacteristic,
-    'step_response': evalStepMetrics,
-    tune: evalStepMetrics,
+    'step_response': evalStepResponse,
+    tune: evalTune,
     stable: evalStable,
     'servo_target': evalServoTarget,
 };
@@ -265,13 +440,19 @@ const EVALUATORS = {
  *
  * @param {object} check check definition
  * @param {object} program valid controllab-v1 model
- * @param {{analyzeTopology: Function, simulate: Function, parseQ: Function, checkWiring: Function}} engines
+ * @param {object} engines analyzeTopology, endpoint, simulate, checkWiring, evalSensor, SENSOR_CATALOG and the Q16 functions
+ * @param {object} [template=program] the starting model of the question, for the locked blocks
  * @returns {{passed: boolean, reason: string}}
  */
-export function evaluateCheck(check, program, engines) {
+export function evaluateCheck(check, program, engines, template = program) {
     if (!check || typeof check !== 'object' || !program) {
         return {passed: false, reason: 'invalid'};
     }
     const fn = EVALUATORS[check.type];
-    return fn ? fn(check, program, engines) : {passed: false, reason: 'unknown'};
+    if (!fn) {
+        return {passed: false, reason: 'type'};
+    }
+    const badNumber = Q_KEYS.find((key) => has(check, key) && engines.parseQ(check[key]) === null);
+    const reason = badNumber || fn(check, program, engines, template);
+    return {passed: reason === '', reason};
 }
