@@ -26,7 +26,7 @@ defined('MOODLE_INTERNAL') || die();
 
 $string['aihints'] = 'Pistas de Lab Tutor';
 $string['aihints_desc'] = 'Permitir que los estudiantes pidan pistas progresivas a Lab Tutor en esta pregunta';
-$string['aihints_help'] = 'Cuando está activado y el plugin opcional Lab Tutor (local_labtutor) está activo en el sitio, los estudiantes pueden pedir pistas progresivas sin ver la solución.';
+$string['aihints_help'] = 'Cuando está activado y la extensión opcional Lab Tutor (local_labtutor) está activa en el sitio, los estudiantes pueden pedir pistas progresivas sin ver la solución.';
 $string['blocks_used'] = 'Bloques en el modelo: {$a}.';
 $string['builder_addcheck'] = 'Añadir comprobación';
 $string['builder_checktype'] = 'Tipo de comprobación';
@@ -48,7 +48,7 @@ $string['check_topology'] = 'Topología del diagrama de bloques';
 $string['check_tune'] = 'Sintonización del controlador';
 $string['check_wiring'] = 'Cableado de la cadena de medida';
 $string['checks'] = 'Comprobaciones (JSON)';
-$string['checks_help'] = 'Un array JSON de comprobaciones ponderadas evaluadas en el servidor. Tipos de comprobación admitidos: "topology", "classify", "step_response", "stable", "tune", "characteristic", "fault_id", "servo_target" y "wiring".';
+$string['checks_help'] = 'Un vector JSON de comprobaciones ponderadas evaluadas en el servidor. Tipos de comprobación admitidos: "topology", "classify", "step_response", "stable", "tune", "characteristic", "fault_id", "servo_target" y "wiring".';
 $string['controllabheader'] = 'Modelo ControlLab';
 $string['error_answer_size'] = 'La respuesta es demasiado grande.';
 $string['error_checks'] = 'Las comprobaciones no son válidas: {$a}';
