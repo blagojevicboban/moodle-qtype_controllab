@@ -24,6 +24,9 @@
 
 defined('MOODLE_INTERNAL') || die();
 
+$string['aihints'] = 'Lab-Tutor-Hinweise';
+$string['aihints_desc'] = 'Lernenden erlauben, bei dieser Frage schrittweise Hinweise vom Lab Tutor anzufordern';
+$string['aihints_help'] = 'Wenn aktiviert und das optionale Plugin Lab Tutor (local_labtutor) auf der Website aktiv ist, können Lernende schrittweise Hinweise anfordern, ohne die Lösung zu sehen.';
 $string['blocks_used'] = 'Blöcke im Modell: {$a}.';
 $string['builder_addcheck'] = 'Prüfung hinzufügen';
 $string['builder_checktype'] = 'Prüfungstyp';

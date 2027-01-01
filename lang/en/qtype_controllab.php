@@ -24,6 +24,9 @@
 
 defined('MOODLE_INTERNAL') || die();
 
+$string['aihints'] = 'Lab Tutor hints';
+$string['aihints_desc'] = 'Allow students to ask Lab Tutor for progressive hints on this question';
+$string['aihints_help'] = 'When enabled and the optional Lab Tutor plugin (local_labtutor) is active on the site, students may ask for progressive hints without seeing the solution.';
 $string['blocks_used'] = 'Blocks in the model: {$a}.';
 $string['builder_addcheck'] = 'Add check';
 $string['builder_checktype'] = 'Check type';

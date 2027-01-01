@@ -47,6 +47,7 @@ class backup_qtype_controllab_plugin extends backup_qtype_plugin {
             'partiallycorrectfeedback', 'partiallycorrectfeedbackformat',
             'incorrectfeedback', 'incorrectfeedbackformat',
             'shownumcorrect',
+            'aihints',
         ];
         $controllab = new backup_nested_element('controllab', ['id'], $fields);
         $pluginwrapper->add_child($controllab);

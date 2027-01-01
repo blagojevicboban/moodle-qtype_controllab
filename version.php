@@ -25,11 +25,11 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'qtype_controllab';
-$plugin->version   = 2026122801;
+$plugin->version   = 2027010101;
 $plugin->requires  = 2024100700; // Moodle 4.5.
 $plugin->supported = [405, 503];
 $plugin->maturity  = MATURITY_STABLE;
-$plugin->release   = '1.1.0';
+$plugin->release   = '1.2.0';
 $plugin->dependencies = ['filter_controllab' => 2026122801];
 $plugin->source    = 'https://github.com/blagojevicboban/moodle-qtype_controllab';
 $plugin->tracker   = 'https://github.com/blagojevicboban/moodle-qtype_controllab/issues';

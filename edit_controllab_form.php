@@ -73,6 +73,15 @@ class qtype_controllab_edit_form extends question_edit_form {
         $mform->addElement('advcheckbox', 'showmonitor', get_string('showmonitor', 'qtype_controllab'));
         $mform->addHelpButton('showmonitor', 'showmonitor', 'qtype_controllab');
 
+        $mform->addElement(
+            'advcheckbox',
+            'aihints',
+            get_string('aihints', 'qtype_controllab'),
+            get_string('aihints_desc', 'qtype_controllab')
+        );
+        $mform->addHelpButton('aihints', 'aihints', 'qtype_controllab');
+        $mform->setDefault('aihints', 0);
+
         $this->add_combined_feedback_fields(true);
         $this->add_interactive_settings(true, true);
     }

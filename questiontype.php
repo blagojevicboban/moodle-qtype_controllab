@@ -53,6 +53,7 @@ class qtype_controllab extends question_type {
             'incorrectfeedback',
             'incorrectfeedbackformat',
             'shownumcorrect',
+            'aihints',
         ];
     }
 
@@ -75,6 +76,7 @@ class qtype_controllab extends question_type {
         $options->startprogram = $question->startprogram ?? '';
         $options->checks = $question->checks ?? '[]';
         $options->showmonitor = !empty($question->showmonitor) ? 1 : 0;
+        $options->aihints = !empty($question->aihints) ? 1 : 0;
         $options = $this->save_combined_feedback_helper($options, $question, $context, true);
         $DB->update_record('qtype_controllab_options', $options);
         $this->save_hints($question, true);
@@ -104,7 +106,7 @@ class qtype_controllab extends question_type {
      */
     public function export_to_xml($question, qformat_xml $format, $extra = null) {
         $xml = '';
-        foreach (['startprogram', 'checks', 'showmonitor'] as $field) {
+        foreach (['startprogram', 'checks', 'showmonitor', 'aihints'] as $field) {
             $xml .= "    <{$field}>" . $format->xml_escape($question->options->$field) . "</{$field}>\n";
         }
         return $xml . $format->write_combined_feedback($question->options, $question->id, $question->contextid);
@@ -129,6 +131,7 @@ class qtype_controllab extends question_type {
         $imported->startprogram = $format->getpath($data, ['#', 'startprogram', 0, '#'], '');
         $imported->checks = $format->getpath($data, ['#', 'checks', 0, '#'], '[]');
         $imported->showmonitor = (int) $format->getpath($data, ['#', 'showmonitor', 0, '#'], 0);
+        $imported->aihints = (int) $format->getpath($data, ['#', 'aihints', 0, '#'], 0);
         $format->import_combined_feedback($imported, $data, true);
         $format->import_hints($imported, $data, true, false, $format->get_format($imported->questiontextformat));
         return $imported;

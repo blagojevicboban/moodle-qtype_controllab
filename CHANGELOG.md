@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.2.0 - 2027-01-01
+- New option *Lab Tutor hints* of a question: with the plugin `local_labtutor` 0.8.0 or later installed and switched on, students can ask for hints on that question, also in a quiz. Off by default. The option is kept in Moodle XML and in backups.
+
 ## 1.1.0 - 2026-12-28
 - Added a visual starting-model editor and Test Builder (`edit.js`, `edit-lazy.js`, `checks-lazy.js`, `builder.mustache`) in the question editing form supporting all 9 check types with instant local Q16 check testing by the same rules as the server-side verifier.
 - The builder follows a model typed into the JSON field and never overwrites a text that is not a valid model.

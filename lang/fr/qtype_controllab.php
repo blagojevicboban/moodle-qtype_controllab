@@ -24,6 +24,9 @@
 
 defined('MOODLE_INTERNAL') || die();
 
+$string['aihints'] = 'Indices Lab Tutor';
+$string['aihints_desc'] = 'Autoriser les étudiants à demander des indices progressifs à Lab Tutor sur cette question';
+$string['aihints_help'] = 'Lorsque cette option est activée et que le plugin facultatif Lab Tutor (local_labtutor) est actif sur le site, les étudiants peuvent demander des indices progressifs sans voir la solution.';
 $string['blocks_used'] = 'Blocs dans le modèle : {$a}.';
 $string['builder_addcheck'] = 'Ajouter une vérification';
 $string['builder_checktype'] = 'Type de vérification';

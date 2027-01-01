@@ -24,6 +24,9 @@
 
 defined('MOODLE_INTERNAL') || die();
 
+$string['aihints'] = 'Suggerimenti Lab Tutor';
+$string['aihints_desc'] = 'Consenti agli studenti di chiedere suggerimenti progressivi a Lab Tutor per questa domanda';
+$string['aihints_help'] = 'Quando è attivo e il plugin facoltativo Lab Tutor (local_labtutor) è abilitato sul sito, gli studenti possono chiedere suggerimenti progressivi senza vedere la soluzione.';
 $string['blocks_used'] = 'Blocchi nel modello: {$a}.';
 $string['builder_addcheck'] = 'Aggiungi controllo';
 $string['builder_checktype'] = 'Tipo di controllo';
